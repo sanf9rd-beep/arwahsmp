@@ -610,6 +610,18 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             s.sendMessage("Selesai.");
             return true;
         }
+        if (sub.equals("reset")) {
+            if (!s.isOp() || a.length < 2) { s.sendMessage("Khusus admin: /soul reset <pemain> [total]"); return true; }
+            Player t = Bukkit.getPlayerExact(a[1]);
+            if (t == null) { s.sendMessage("Pemain harus online."); return true; }
+            if (rolling.contains(t.getUniqueId())) { s.sendMessage("Tunggu animasi roll selesai."); return true; }
+            if (a.length > 2 && a[2].equalsIgnoreCase("total")) data.set(t.getUniqueId().toString(), null);
+            else { set(t, "soul", null); set(t, "awakened", null); set(t, "cracks", null); set(t, "cd", null); }
+            refresh(t); save();
+            msg(t, "Jiwamu direset. Ketik /soul roll");
+            s.sendMessage("Jiwa " + t.getName() + " direset.");
+            return true;
+        }
         if (!(s instanceof Player p)) return true;
         switch (sub) {
             case "roll" -> roll(p);
