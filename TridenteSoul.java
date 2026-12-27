@@ -753,29 +753,61 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         final Soul got = result;
         set(p, "soul", got.name()); save(); // disimpan dulu supaya relog tidak bisa roll ulang
         rolling.add(p.getUniqueId());
-        p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 200, 0));
-        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 170, 2));
-        p.playSound(p, Sound.BLOCK_BEACON_ACTIVATE, 0.8f, 0.5f);
+        p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 320, 0));
+        // zoom kamera: slowness bertahap mempersempit FOV di layar pemain
+        for (int z = 0; z <= 6; z++) {
+            int amp = z;
+            later(z * 22L, () -> { if (rolling.contains(p.getUniqueId())) zoom(p, amp); });
+        }
+        p.playSound(p, Sound.BLOCK_BEACON_ACTIVATE, 1, 0.5f);
+        p.playSound(p, Sound.BLOCK_END_PORTAL_SPAWN, 0.3f, 0.5f);
         flash(p, "Jauh di dalam dirimu...", 0);
         flash(p, "sesuatu mulai berdetak.", 30);
-        for (int i = 0; i < 3; i++) later(10 + i * 18L, () -> p.playSound(p, Sound.ENTITY_WARDEN_HEARTBEAT, 1, 1));
-        // hati berganti cepat lalu makin lambat
+        // detak jantung makin lama makin cepat
+        for (long beat = 8, gap = 22; beat < 180; beat += gap, gap = Math.max(5, gap - 2))
+            later(beat, () -> p.playSound(p, Sound.ENTITY_WARDEN_HEARTBEAT, 1.5f, 1));
         long at = 60;
-        for (int i = 0; i < 21; i++) {
+        for (int i = 0; i < 28; i++) {
             Soul frame = Soul.values()[i % 7];
-            float pitch = 0.6f + i * 0.06f;
+            float pitch = 0.5f + i * 0.05f;
+            double radius = 5 - i * 0.15;
             later(at, () -> {
                 if (!p.isOnline()) return;
                 show(p, frame, frame.title);
-                p.playSound(p, Sound.BLOCK_NOTE_BLOCK_BELL, 0.5f, pitch);
-                ring(p.getLocation(), frame.color, 1.8);
+                p.playSound(p, Sound.BLOCK_NOTE_BLOCK_BELL, 0.6f, pitch);
+                p.playSound(p, Sound.BLOCK_NOTE_BLOCK_BASEDRUM, 0.8f, pitch);
+                ring(p.getLocation(), frame.color, radius); // cincin menyempit ke badan
+                dot(p.getLocation().add(Math.cos(radius * 4) * 1.5, 1.2, Math.sin(radius * 4) * 1.5), frame.color, 2f);
             });
-            at += 2 + i * i / 60;
+            at += 2 + i * i / 110;
         }
-        later(at + 6, () -> {
-            if (p.isOnline()) p.playSound(p, Sound.ENTITY_WARDEN_HEARTBEAT, 1, 0.7f);
+        long end = at;
+        // hening, lalu "tanda tanya"
+        later(end + 4, () -> {
+            flash(p, "...", 0);
+            p.playSound(p, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 1, 0.5f);
         });
-        later(at + 26, () -> reveal(p, got));
+        later(end + 22, () -> {
+            flash(p, "Jiwamu adalah...", 0);
+            p.playSound(p, Sound.ENTITY_WARDEN_SONIC_CHARGE, 1, 1);
+        });
+        for (int i = 0; i < 4; i++) later(end + 26 + i * 6L, () -> p.playSound(p, Sound.ENTITY_WARDEN_HEARTBEAT, 2, 1.3f));
+        later(end + 58, () -> {
+            reveal(p, got);
+            if (!p.isOnline()) return;
+            p.getWorld().strikeLightningEffect(p.getLocation()); // hanya efek, tidak melukai
+            p.playSound(p, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.6f);
+            p.playSound(p, Sound.ENTITY_ENDER_DRAGON_GROWL, 0.4f, 1.3f);
+            p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 12, 4, false, false, false)); // hentakan zoom keluar
+            for (int i = 1; i <= 3; i++) later(i * 6L, () -> {
+                p.getWorld().spawnParticle(Particle.FIREWORK, p.getLocation().add(0, 1.5, 0), 60, 0.5, 0.5, 0.5, 0.2);
+                p.playSound(p, Sound.ENTITY_FIREWORK_ROCKET_LARGE_BLAST, 0.8f, 1);
+            });
+        });
+    }
+
+    private void zoom(Player p, int amp) {
+        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, amp, false, false, false));
     }
 
     private void flash(Player p, String text, long delay) {
