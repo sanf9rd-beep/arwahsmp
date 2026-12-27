@@ -254,7 +254,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         double max = t.getAttribute(Attribute.MAX_HEALTH).getValue();
         t.setHealth(Math.min(max, t.getHealth() + (t == p ? 4 : 6)));
         cooldown(p, "heal", 15);
-        arc(p, Soul.KINDNESS.color, 3);
+        slash(p, Soul.KINDNESS, 0, 0.6, 0, 2.5f, 0, 9);
         p.playSound(p, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.6f, 1.4f);
         burst(t, Soul.KINDNESS);
         t.getWorld().spawnParticle(Particle.HEART, t.getLocation().add(0, 2, 0), 5, 0.4, 0.3, 0.4);
@@ -349,7 +349,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     le.damage(damage * power(p), org.bukkit.damage.DamageSource.builder(org.bukkit.damage.DamageType.MAGIC)
                             .withCausingEntity(p).withDirectEntity(p).build());
                 else le.damage(damage * power(p), p);
-                impact(le, so.color);
+                le.getWorld().playSound(le.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.8f, 0.8f);
                 if (so == Soul.BRAVERY) le.setVelocity(look.clone().setY(0).multiply(1).setY(0.4));
                 if (so == Soul.JUSTICE) le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0));
                 if (so == Soul.PATIENCE) le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 3));
@@ -386,57 +386,48 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     // ---------- VFX ----------
     private final Map<UUID, Long> lastSwing = new HashMap<>();
 
-    private void slash(Player p, Soul so, double ahead, double side, float roll, float size, double speed, int life) {
-        Location at = p.getEyeLocation().subtract(0, 0.35, 0);
+    private float turn;
+
+    // Sabit datar beranimasi (4 frame) yang mengelilingi pemain
+    private void slash(Player p, Soul so, double ahead, double height, float roll, float radius, double speed, int life) {
+        Location at = p.getLocation().add(0, height, 0);
+        at.setPitch(0);
+        at.setYaw(at.getYaw() + turn);
         Vector dir = at.getDirection();
-        Vector right = p.getLocation().getDirection().setY(0).normalize().crossProduct(new Vector(0, 1, 0));
-        at.add(dir.clone().multiply(ahead)).add(right.multiply(side));
-        ItemStack img = new ItemStack(Material.PAPER);
-        ItemMeta m = img.getItemMeta();
-        m.setItemModel(new NamespacedKey("tridente", "slash_" + so.name().toLowerCase(Locale.ROOT)));
-        img.setItemMeta(m);
+        at.add(dir.clone().multiply(ahead));
+        ItemStack[] frames = new ItemStack[4];
+        for (int i = 0; i < 4; i++) {
+            frames[i] = new ItemStack(Material.PAPER);
+            ItemMeta m = frames[i].getItemMeta();
+            m.setItemModel(new NamespacedKey("tridente", "slash_" + so.name().toLowerCase(Locale.ROOT) + "_" + i));
+            frames[i].setItemMeta(m);
+        }
+        float size = radius * 2.05f;
         ItemDisplay d = at.getWorld().spawn(at, ItemDisplay.class, x -> {
-            x.setItemStack(img);
+            x.setItemStack(frames[0]);
             x.setPersistent(false);
             x.setBrightness(new Display.Brightness(15, 15));
             x.setTeleportDuration(1);
             x.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(),
-                    new org.joml.Quaternionf().rotateZ((float) Math.toRadians(roll)).rotateX((float) -Math.PI / 2),
+                    new org.joml.Quaternionf().rotateZ((float) Math.toRadians(roll)),
                     new org.joml.Vector3f(size, size, size), new org.joml.Quaternionf()));
         });
         Vector move = dir.clone().multiply(speed);
-        for (int i = 1; i < life; i++)
-            Bukkit.getScheduler().runTaskLater(this, () -> { if (d.isValid()) d.teleport(d.getLocation().add(move)); }, i);
-        Bukkit.getScheduler().runTaskLater(this, d::remove, life);
+        for (int i = 1; i < life; i++) {
+            int tick = i;
+            later(i, () -> {
+                if (!d.isValid()) return;
+                d.setItemStack(frames[Math.min(3, tick * 4 / life)]);
+                if (speed != 0) d.teleport(d.getLocation().add(move));
+            });
+        }
+        later(life, d::remove);
     }
 
     private void later(long ticks, Runnable r) { Bukkit.getScheduler().runTaskLater(this, r, ticks); }
 
     private void dot(Location at, Color c, float size) {
         at.getWorld().spawnParticle(Particle.DUST, at, 1, 0, 0, 0, 0, new Particle.DustOptions(c, size));
-    }
-
-    // Ayunan yang tergambar bertahap: tepi putih, isi warna jiwa, ekor gelap
-    private void sweep(Player p, Color c, double radius, double tilt, double from, double to) {
-        Location base = p.getEyeLocation().subtract(0, 0.4, 0);
-        Vector f = base.getDirection();
-        Vector r = p.getLocation().getDirection().setY(0).normalize().crossProduct(new Vector(0, 1, 0));
-        Vector u = r.clone().crossProduct(f).normalize();
-        double t = Math.toRadians(tilt);
-        Vector side = r.clone().multiply(Math.cos(t)).add(u.multiply(Math.sin(t)));
-        Color dark = Color.fromRGB(c.getRed() / 2, c.getGreen() / 2, c.getBlue() / 2);
-        for (int step = 0; step < 4; step++) {
-            final int n = step;
-            later(step, () -> {
-                for (int i = n * 8; i < n * 8 + 8; i++) {
-                    double a = Math.toRadians(from + (to - from) * i / 31.0);
-                    Vector v = f.clone().multiply(Math.cos(a)).add(side.clone().multiply(Math.sin(a)));
-                    dot(base.clone().add(v.clone().multiply(radius)), Color.WHITE, 0.8f);
-                    dot(base.clone().add(v.clone().multiply(radius - 0.25)), c, 1.6f);
-                    dot(base.clone().add(v.clone().multiply(radius - 0.55)), dark, 1.1f);
-                }
-            });
-        }
     }
 
     private void ring(Location center, Color c, double radius) {
@@ -469,100 +460,78 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         }
     }
 
-    private void impact(LivingEntity le, Color c) { // meledak di target yang kena
-        Location at = le.getLocation().add(0, 1, 0);
-        le.getWorld().spawnParticle(Particle.DUST, at, 30, 0.4, 0.6, 0.4, 0, new Particle.DustOptions(c, 1.5f));
-        le.getWorld().spawnParticle(Particle.CRIT, at, 20, 0.3, 0.4, 0.3, 0.4);
-        le.getWorld().spawnParticle(Particle.SWEEP_ATTACK, at, 2, 0.3, 0.3, 0.3, 0);
-        for (double y = 0; y < 3; y += 0.25) dot(le.getLocation().add(0, y, 0), Color.WHITE, 0.9f);
+    private void sfx(Player p, long delay, Sound sound, float volume, float pitch) {
+        later(delay, () -> { if (p.isOnline()) p.getWorld().playSound(p.getLocation(), sound, volume, pitch); });
     }
 
     private void vfx(Player p, Soul so) {
-        Color c = so.color;
-        World w = p.getWorld();
-        Location feet = p.getLocation();
-        magicCircle(feet, c);
+        sfx(p, 0, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1f, 0.7f);
+        sfx(p, 0, Sound.ITEM_TRIDENT_THROW, 0.8f, 1.3f);
+        sfx(p, 2, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.9f, 0.8f);
+        // roll: 0 mendatar, 90/-90 tegak (atas-bawah / bawah-atas), lainnya diagonal
         switch (so) {
             case DETERMINATION -> {
-                helix(p, c);
-                sweep(p, c, 4, 90, -80, 80);
-                slash(p, so, 1.5, 0, 90, 4f, 1.0, 12);
-                Vector dir = p.getLocation().getDirection().setY(0).normalize();
-                for (int i = 1; i <= 12; i++) {
-                    final int n = i;
-                    later(i, () -> {
-                        Location at = feet.clone().add(dir.clone().multiply(n));
-                        ring(at, c, 0.8);
-                        w.spawnParticle(Particle.BLOCK, at.clone().add(0, 0.2, 0), 20, 0.5, 0.2, 0.5, Material.REDSTONE_BLOCK.createBlockData());
-                        if (n % 4 == 0) w.spawnParticle(Particle.EXPLOSION, at.clone().add(0, 1, 0), 1);
-                    });
-                }
-                w.playSound(feet, Sound.ENTITY_WARDEN_SONIC_BOOM, 0.25f, 1.6f);
+                cutAt(p, so, 0, 45, 3f);
+                cutAt(p, so, 3, -45, 3f);
+                later(7, () -> slash(p, so, 1.5, 1.6, 90, 4f, 1.0, 12));
+                sfx(p, 0, Sound.ENTITY_WARDEN_SONIC_BOOM, 0.6f, 1.3f);
+                sfx(p, 7, Sound.ENTITY_GENERIC_EXPLODE, 0.6f, 0.7f);
+                sfx(p, 9, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.6f, 0.6f);
             }
             case BRAVERY -> {
-                sweep(p, c, 3, 30, -75, 75);
-                slash(p, so, 1.8, 0, 25, 3f, 0.3, 5);
-                later(4, () -> { sweep(p, c, 3.3, -30, 75, -75); slash(p, so, 2, 0, -25, 3f, 0.3, 5); });
-                later(8, () -> {
-                    sweep(p, c, 4, 0, -100, 100);
-                    slash(p, so, 2.2, 0, 0, 4.5f, 0.4, 6);
-                    w.spawnParticle(Particle.FLAME, p.getEyeLocation().add(p.getEyeLocation().getDirection().multiply(2)), 40, 1, 0.3, 1, 0.08);
-                    w.playSound(p.getLocation(), Sound.ITEM_FIRECHARGE_USE, 0.4f, 1.1f);
-                });
+                cutAt(p, so, 0, 50, 3f);
+                cutAt(p, so, 4, -130, 3.2f);
+                cutAt(p, so, 8, 90, 4f);
+                sfx(p, 4, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1f, 0.9f);
+                sfx(p, 8, Sound.ITEM_FIRECHARGE_USE, 0.8f, 0.8f);
+                sfx(p, 8, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1f, 0.7f);
             }
             case JUSTICE -> {
-                helix(p, c);
-                Location eye = p.getEyeLocation();
-                for (double d = 1; d <= 12; d += 0.3) {
-                    Location at = eye.clone().add(eye.getDirection().multiply(d));
-                    later((long) d / 2, () -> { dot(at, c, 1.6f); w.spawnParticle(Particle.END_ROD, at, 1, 0.1, 0.1, 0.1, 0); });
+                float[] rolls = {90, 30, -30};
+                for (int i = 0; i < 3; i++) {
+                    float roll = rolls[i];
+                    later(i * 3L, () -> slash(p, so, 1, 1.2, roll, 2.5f, 1.1, 10));
+                    sfx(p, i * 3L, Sound.ITEM_TRIDENT_RIPTIDE_1, 0.5f, 1.4f + i * 0.2f);
                 }
-                for (int i = 0; i < 4; i++) later(i * 2L, () -> slash(p, so, 1.5, 0, 90, 1.8f, 1.3, 9));
-                w.playSound(feet, Sound.ITEM_TRIDENT_RETURN, 0.5f, 1.4f);
+                sfx(p, 9, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.6f, 1.5f);
             }
-            case KINDNESS -> helix(p, c);
+            case KINDNESS -> {
+                cutAt(p, so, 0, 25, 2.5f);
+                cutAt(p, so, 4, 155, 2.5f);
+                sfx(p, 3, Sound.BLOCK_BEACON_POWER_SELECT, 0.8f, 1.6f);
+            }
             case PATIENCE -> {
-                sweep(p, c, 3.5, 45, -70, 70);
-                later(3, () -> sweep(p, c, 3.5, -45, 70, -70));
-                slash(p, so, 2.2, 0, 45, 3.5f, 0.15, 14);
-                slash(p, so, 2.2, 0, -45, 3.5f, 0.15, 14);
-                for (int i = 1; i <= 6; i++) {
-                    final int n = i;
-                    later(i * 2L, () -> {
-                        ring(feet, c, n);
-                        w.spawnParticle(Particle.SNOWFLAKE, feet.clone().add(0, 0.5, 0), 25, n / 2.0, 0.2, n / 2.0, 0.01);
-                    });
-                }
-                w.playSound(feet, Sound.BLOCK_GLASS_BREAK, 0.4f, 0.8f);
+                cutAt(p, so, 0, 45, 3.5f);
+                cutAt(p, so, 3, 135, 3.5f);
+                cutAt(p, so, 7, 0, 4f);
+                sfx(p, 2, Sound.BLOCK_GLASS_BREAK, 0.9f, 0.7f);
+                sfx(p, 6, Sound.ENTITY_PLAYER_HURT_FREEZE, 0.9f, 0.8f);
             }
             case INTEGRITY -> {
-                helix(p, c);
-                sweep(p, c, 3, 0, 0, 180);
-                later(3, () -> sweep(p, c, 3, 0, 180, 360));
-                slash(p, so, 1.5, 0, 0, 5f, 0.2, 8);
-                for (int i = 1; i <= 5; i++) {
-                    final int n = i;
-                    later(8 + i * 2L, () -> ring(p.getLocation(), c, n));
-                }
+                cutAt(p, so, 0, -90, 3.5f);
+                cutAt(p, so, 4, 90, 3.8f);
+                later(8, () -> {
+                    slash(p, so, 0, 1.0, 0, 3.5f, 0, 8);
+                    turn = 180;
+                    slash(p, so, 0, 1.0, 0, 3.5f, 0, 8);
+                    turn = 0;
+                });
+                sfx(p, 3, Sound.ENTITY_BREEZE_JUMP, 1f, 1f);
+                sfx(p, 8, Sound.ENTITY_GENERIC_EXPLODE, 0.4f, 1.5f);
             }
             case PERSEVERANCE -> {
-                Vector right = p.getLocation().getDirection().setY(0).normalize().crossProduct(new Vector(0, 1, 0));
-                Vector ahead = p.getEyeLocation().getDirection();
-                for (int i = 0; i < 12; i++) {
-                    final int n = i;
-                    later(i, () -> {
-                        double d = 6 - n * 0.5, wave = Math.sin(n * 0.9) * 1.2;
-                        for (int sign = -1; sign <= 1; sign += 2) {
-                            Location at = p.getEyeLocation().add(ahead.clone().multiply(d)).add(right.clone().multiply(wave * sign));
-                            w.spawnParticle(Particle.DUST, at, 8, 0.15, 0.15, 0.15, 0, new Particle.DustOptions(c, 1.5f));
-                        }
-                    });
-                }
-                slash(p, so, 5, -1.2, 60, 3f, -0.45, 9);
-                slash(p, so, 5, 1.2, -60, 3f, -0.45, 9);
-                w.playSound(feet, Sound.BLOCK_CHAIN_BREAK, 0.6f, 0.6f);
+                slash(p, so, 4, 1.2, 70, 3f, -0.4, 9);
+                later(3, () -> slash(p, so, 4, 1.2, -70, 3f, -0.4, 9));
+                later(6, () -> slash(p, so, 4, 1.0, 0, 3.5f, -0.4, 9));
+                sfx(p, 2, Sound.BLOCK_CHAIN_BREAK, 1f, 0.6f);
+                sfx(p, 6, Sound.ENTITY_EVOKER_PREPARE_ATTACK, 0.8f, 1.4f);
             }
         }
+    }
+
+    // tebasan diam di depan badan dengan kemiringan tertentu
+    private void cutAt(Player p, Soul so, long delay, float roll, float radius) {
+        later(delay, () -> slash(p, so, 0.4, 1.2, roll, radius, 0, 7));
     }
 
     private final Map<UUID, Integer> combo = new HashMap<>();
@@ -578,30 +547,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         lastSwing.put(p.getUniqueId(), now);
         int step = now - last > 1500 ? 0 : (combo.getOrDefault(p.getUniqueId(), -1) + 1) % 3;
         combo.put(p.getUniqueId(), step);
-        Color c = soul(p).color;
-        if (step == 0) sweep(p, c, 2.6, 30, -60, 60);
-        else if (step == 1) sweep(p, c, 2.6, -30, 60, -60);
-        else {
-            sweep(p, c, 3, 90, 70, -70);
-            slash(p, soul(p), 1.8, 0, 90, 2.5f, 0.35, 5);
-        }
-        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.25f, 1.2f + step * 0.2f);
-    }
-
-    private void arc(Player p, Color color, double range) {
-        Location base = p.getEyeLocation().subtract(0, 0.4, 0);
-        Vector forward = base.getDirection();
-        Vector right = p.getLocation().getDirection().setY(0).normalize().crossProduct(new Vector(0, 1, 0));
-        double reach = Math.min(range, 4);
-        var dust = new Particle.DustOptions(color, 1.2f);
-        for (double a = -70; a <= 70; a += 7) {
-            double r = Math.toRadians(a);
-            Vector v = forward.clone().multiply(Math.cos(r) * reach).add(right.clone().multiply(Math.sin(r) * reach));
-            p.getWorld().spawnParticle(Particle.DUST, base.clone().add(v), 3, 0.08, 0.08, 0.08, 0, dust);
-        }
-        for (double d = reach; d <= range; d += 0.5)
-            p.getWorld().spawnParticle(Particle.DUST, base.clone().add(forward.clone().multiply(d)), 3, 0.1, 0.1, 0.1, 0, dust);
-        p.getWorld().spawnParticle(Particle.SWEEP_ATTACK, base.clone().add(forward.clone().multiply(2)), 1);
+        slash(p, soul(p), 0.3, 1.2, step == 0 ? 40 : step == 1 ? -220 : 90, step == 2 ? 2.8f : 2.2f, 0, 5);
+        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.5f, 1.1f + step * 0.2f);
     }
 
     // ---------- HP bar & panduan ----------
@@ -818,6 +765,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         switch (so) {
             case BRAVERY -> {
                 dash(p);
+                slash(p, so, 1, 1.2, 45, 2.8f, 0.8, 7);
+                if (aw) later(15, () -> slash(p, so, 1, 1.2, -45, 2.8f, 0.8, 7));
                 if (aw) Bukkit.getScheduler().runTaskLater(this, () -> dash(p), 15);
             }
             case JUSTICE -> {
