@@ -163,6 +163,12 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     @EventHandler
     public void use(PlayerInteractEvent e) {
         if (e.getHand() != EquipmentSlot.HAND || !e.getAction().isRightClick()) return;
+        Player sn = e.getPlayer();
+        if (sn.isSneaking() && isSword(e.getItem()) && soul(sn) != null && !downed.containsKey(sn.getUniqueId())) {
+            e.setCancelled(true);
+            cast(sn); // Shift + klik kanan: skill jiwa
+            return;
+        }
         String id = id(e.getItem());
         if (id == null) return;
         Player p = e.getPlayer();
@@ -240,22 +246,35 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     }
 
     @EventHandler
-    public void useOnPlayer(PlayerInteractEntityEvent e) {
-        if (e.getHand() != EquipmentSlot.HAND || !(e.getRightClicked() instanceof Player t)) return;
+    public void useOnEntity(PlayerInteractEntityEvent e) { // klik kanan saat membidik makhluk
+        if (e.getHand() != EquipmentSlot.HAND || !(e.getRightClicked() instanceof LivingEntity target)
+                || target instanceof AbstractVillager) return;
         Player p = e.getPlayer();
-        if (!"kindness_bloom".equals(id(p.getInventory().getItemInMainHand()))) return;
+        ItemStack held = p.getInventory().getItemInMainHand();
+        if (soul(p) == null || !isSword(held) || downed.containsKey(p.getUniqueId())) return;
+        boolean isDown = downed.containsKey(target.getUniqueId());
+        if (p.isSneaking()) {
+            if (isDown) return; // Shift + klik kanan pada pemain knock = ampuni
+            e.setCancelled(true);
+            cast(p);
+            return;
+        }
+        String w = id(held);
+        if (w == null || !isWeapon(w)) return;
         e.setCancelled(true);
-        bloom(p, t);
+        if (!w.equals("kindness_bloom")) slashSkill(p, w);
+        else bloom(p, target instanceof Player t ? t : p);
     }
 
     private void bloom(Player p, Player t) {
         if (!owns(p, "kindness_bloom") || t.isDead() || downed.containsKey(t.getUniqueId()) || downed.containsKey(p.getUniqueId())) return;
-        if (left(p, "heal") > 0) return;
+        if (left(p, "heal") > 0) { msg(p, "Skill senjata siap dalam " + left(p, "heal") + " detik"); return; }
         double max = t.getAttribute(Attribute.MAX_HEALTH).getValue();
         t.setHealth(Math.min(max, t.getHealth() + (t == p ? 4 : 6)));
         cooldown(p, "heal", 15);
         slash(p, Soul.KINDNESS, 0, 0.6, 0, 2.5f, 0, 9);
-        p.playSound(p, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.6f, 1.4f);
+        soulSfx(p, Soul.KINDNESS);
+        if (t != p) t.playSound(t, Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.6f);
         burst(t, Soul.KINDNESS);
         t.getWorld().spawnParticle(Particle.HEART, t.getLocation().add(0, 2, 0), 5, 0.4, 0.3, 0.4);
         msg(p, t == p ? "Kamu memulihkan diri." : "Kamu memulihkan " + t.getName() + ".");
@@ -307,7 +326,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void explain(Player p, Soul so) {
         msg(p, "== " + so.title + " ==");
         for (String line : about(so).split("\n")) msg(p, line);
-        msg(p, so == Soul.DETERMINATION ? "Skill jiwa: Refuse otomatis, ultimate /soul save" : "Skill jiwa: tahan Shift + tekan F");
+        msg(p, so == Soul.DETERMINATION ? "Skill jiwa: Refuse otomatis, ultimate /soul save" : "Skill jiwa: Shift + klik kanan sambil pegang pedang (atau Shift + F)");
         WEAPONS.stream().filter(w -> w.soul() == so).forEach(w -> {
             msg(p, "Senjata: " + w.name() + " (Fragment, Netherite Sword, Fragment)");
             msg(p, skillText(so));
@@ -464,6 +483,19 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         later(delay, () -> { if (p.isOnline()) p.getWorld().playSound(p.getLocation(), sound, volume, pitch); });
     }
 
+    private void soulSfx(Player p, Soul so) {
+        Sound[] set = switch (so) {
+            case DETERMINATION -> new Sound[]{Sound.ENTITY_WARDEN_HEARTBEAT, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, Sound.ENTITY_LIGHTNING_BOLT_IMPACT};
+            case BRAVERY -> new Sound[]{Sound.ENTITY_RAVAGER_ROAR, Sound.ITEM_FIRECHARGE_USE, Sound.ENTITY_PLAYER_ATTACK_CRIT};
+            case JUSTICE -> new Sound[]{Sound.BLOCK_BELL_USE, Sound.ITEM_TRIDENT_THUNDER, Sound.ENTITY_ARROW_HIT_PLAYER};
+            case KINDNESS -> new Sound[]{Sound.BLOCK_BEACON_POWER_SELECT, Sound.BLOCK_AMETHYST_BLOCK_CHIME, Sound.ENTITY_PLAYER_LEVELUP};
+            case PATIENCE -> new Sound[]{Sound.BLOCK_GLASS_BREAK, Sound.ENTITY_PLAYER_HURT_FREEZE, Sound.BLOCK_AMETHYST_CLUSTER_BREAK};
+            case INTEGRITY -> new Sound[]{Sound.ENTITY_BREEZE_JUMP, Sound.ITEM_TRIDENT_RIPTIDE_3, Sound.ENTITY_GENERIC_EXPLODE};
+            case PERSEVERANCE -> new Sound[]{Sound.BLOCK_CHAIN_BREAK, Sound.ENTITY_EVOKER_CAST_SPELL, Sound.ENTITY_SPIDER_AMBIENT};
+        };
+        for (int i = 0; i < set.length; i++) sfx(p, i * 4L, set[i], so == Soul.INTEGRITY && i == 2 ? 0.4f : 0.9f, 1f + i * 0.15f);
+    }
+
     private void vfx(Player p, Soul so) {
         sfx(p, 0, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1f, 0.7f);
         sfx(p, 0, Sound.ITEM_TRIDENT_THROW, 0.8f, 1.3f);
@@ -584,7 +616,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     private void guide(Player p) {
         List<Component> pages = new ArrayList<>();
-        pages.add(Component.text("TRIDENTE SOUL\n\n/soul roll: dapat jiwa\nShift+F: skill\n/soul friend <nama>: teman\n/soul info: status"));
+        pages.add(Component.text("TRIDENTE SOUL\n\n/soul roll: dapat jiwa\nKlik kanan: skill pedang\nShift+klik kanan: skill jiwa\n/soul friend <nama>: teman\n/soul info: status"));
         pages.add(Component.text("LV: naik saat membunuh, turun saat mati. Damage skill naik, max HP berkurang.\n\nMercy: naik tiap 3 jam damai. Cooldown berkurang."));
         pages.add(Component.text("Retakan: +1 tiap mati. Retakan 3 mengunci jiwa.\n\nFragment: DGD / GEG / DGD\nD diamond, G blok emas, E echo shard."));
         pages.add(Component.text("Core (LV/Mercy 5): FNF / NBN / FNF\nF fragment, N netherite ingot, B dragon breath.\n\nSenjata: susun tegak Fragment, netherite sword, Fragment."));
@@ -751,20 +783,30 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         cooldown(p, "save", 86400); save();
         Location at = p.getLocation(); double hp = p.getHealth();
         msg(p, "SAVE! Kembali dalam 10 detik.");
+        sfx(p, 0, Sound.BLOCK_BEACON_ACTIVATE, 1f, 1.5f);
+        for (int i = 7; i < 10; i++) sfx(p, i * 20L, Sound.BLOCK_NOTE_BLOCK_BELL, 1f, 0.8f + (i - 7) * 0.3f);
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (!p.isOnline() || p.isDead() || downed.containsKey(p.getUniqueId())) return;
             p.teleport(at);
             p.setHealth(Math.min(hp, p.getAttribute(Attribute.MAX_HEALTH).getValue()));
             burst(p, Soul.DETERMINATION);
+            soulSfx(p, Soul.DETERMINATION);
+            sfx(p, 0, Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 0.7f);
         }, 200);
     }
 
     // ---------- skill (Shift + F) ----------
     @EventHandler(ignoreCancelled = true)
-    public void cast(PlayerSwapHandItemsEvent e) {
+    public void swapCast(PlayerSwapHandItemsEvent e) { // cadangan kalau tidak pegang pedang
         Player p = e.getPlayer();
         if (!p.isSneaking() || soul(p) == null || downed.containsKey(p.getUniqueId())) return;
         e.setCancelled(true);
+        cast(p);
+    }
+
+    private boolean isSword(ItemStack it) { return it != null && it.getType().name().endsWith("_SWORD"); }
+
+    private void cast(Player p) {
         if (!active(p)) { msg(p, "Jiwamu retak. Perbaiki dengan Soul Fragment."); return; }
         Soul so = soul(p);
         if (so == Soul.DETERMINATION) { msg(p, "Refuse aktif otomatis. Ultimate: /soul save"); return; }
@@ -810,7 +852,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         }
         cooldown(p, "skill", reduced(p, so.cooldown));
         burst(p, so);
-        p.playSound(p, Sound.ENTITY_EVOKER_CAST_SPELL, 1, 1.2f);
+        soulSfx(p, so);
     }
 
     private void dash(Player p) {
@@ -941,6 +983,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (awakened(p)) effect(p, PotionEffectType.RESISTANCE, 5, 0);
         burst(p, so);
         msg(p, "Tapi jiwamu menolak menyerah!");
+        soulSfx(p, Soul.DETERMINATION);
+        sfx(p, 0, Sound.ITEM_TOTEM_USE, 0.8f, 0.9f);
     }
 
     // ---------- knockout ----------
