@@ -313,7 +313,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     private String skillText(Soul so) {
         return switch (so) {
-            case DETERMINATION -> "Klik kanan: Creation Split. Tebasan maju 12 blok yang membelah blok dan menembus armor. Jeda 45 detik.";
+            case DETERMINATION -> "Klik kanan: Creation Split. Tebasan maju 16 blok yang membelah blok dan tanah, serta menembus armor. Jeda 45 detik.";
             case BRAVERY -> "Klik kanan: Brave Arc. Tebasan lebar yang mendorong musuh. Jeda 15 detik.";
             case JUSTICE -> "Klik kanan: Judgment Line. Tebasan jauh, musuh menyala. Jeda 18 detik.";
             case KINDNESS -> "Klik kanan: Bloom. Heal diri, atau pemain yang dibidik. Jeda 15 detik.";
@@ -341,7 +341,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         double range = 5, damage = 5, width = 0.5; // width = seberapa sempit tebasan
         int cd = 18;
         switch (so) {
-            case DETERMINATION -> { range = 12; damage = 6; width = 0.9; cd = 45; }
+            case DETERMINATION -> { range = 16; damage = 8; width = 0.9; cd = 45; }
             case BRAVERY -> { range = 4; damage = 6; width = 0.2; cd = 15; }
             case JUSTICE -> { range = 12; width = 0.95; }
             case PATIENCE -> { range = 6; damage = 4; }
@@ -380,25 +380,33 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (so == Soul.DETERMINATION && getConfig().getBoolean("hancurkan-blok")) split(p);
     }
 
-    private void split(Player p) { // celah selebar 3 dan setinggi 3 blok, maju 1 blok per tick
-        Location start = p.getEyeLocation();
-        Vector dir = start.getDirection();
-        Vector right = p.getLocation().getDirection().setY(0).normalize().crossProduct(new Vector(0, 1, 0));
-        double feet = p.getLocation().getY();
-        for (int i = 2; i <= 12; i++) {
+    private void split(Player p) { // parit selebar 5: 3 blok masuk tanah, 4 blok ke atas, sejauh 16 blok
+        Location start = p.getLocation().getBlock().getLocation().add(0.5, 0, 0.5);
+        Vector dir = p.getLocation().getDirection().setY(0).normalize();
+        Vector right = dir.clone().crossProduct(new Vector(0, 1, 0));
+        for (int i = 2; i <= 16; i++) {
             final int step = i;
-            Bukkit.getScheduler().runTaskLater(this, () -> {
+            later(step, () -> {
                 if (!p.isOnline()) return;
                 Location center = start.clone().add(dir.clone().multiply(step));
-                for (int side = -1; side <= 1; side++)
-                    for (int up = -1; up <= 1; up++) {
+                for (int side = -2; side <= 2; side++) {
+                    int depth = Math.abs(side) == 2 ? 1 : 3; // tepi dangkal supaya bentuknya seperti belahan
+                    for (int up = -depth; up <= 3; up++) {
                         Block b = center.clone().add(right.clone().multiply(side)).add(0, up, 0).getBlock();
-                        if (b.getY() < feet - 0.5 && dir.getY() > -0.35) continue; // lantai aman kalau tidak membidik ke bawah
-                        if (b.getType().isAir() || b.isLiquid() || b.getType().getHardness() < 0) continue;
+                        if (b.getType().isAir() || b.getType().getHardness() < 0) continue; // bedrock aman
                         BlockBreakEvent ev = new BlockBreakEvent(b, p);
-                        if (ev.callEvent()) b.breakNaturally(true);
+                        if (!ev.callEvent()) continue;
+                        if (b.getState() instanceof org.bukkit.block.TileState) b.breakNaturally(); // isi peti tidak hilang
+                        else b.setType(Material.AIR); // tanpa drop supaya tidak lag
                     }
-            }, step);
+                }
+                World w = center.getWorld();
+                if (step % 2 == 0) {
+                    w.spawnParticle(Particle.EXPLOSION, center, 3, 1.2, 0.5, 1.2);
+                    w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.6f + step * 0.02f);
+                }
+                if (step % 5 == 0) w.playSound(center, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.7f, 1.2f);
+            });
         }
     }
 
@@ -494,12 +502,17 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case PERSEVERANCE -> new Sound[]{Sound.BLOCK_CHAIN_BREAK, Sound.ENTITY_EVOKER_CAST_SPELL, Sound.ENTITY_SPIDER_AMBIENT};
         };
         for (int i = 0; i < set.length; i++) sfx(p, i * 4L, set[i], so == Soul.INTEGRITY && i == 2 ? 0.4f : 0.9f, 1f + i * 0.15f);
+        sfx(p, 12, Sound.BLOCK_BEACON_POWER_SELECT, 0.7f, 1.4f);
+        sfx(p, 14, Sound.ENTITY_FIREWORK_ROCKET_TWINKLE, 0.5f, 1.2f);
     }
 
     private void vfx(Player p, Soul so) {
         sfx(p, 0, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1f, 0.7f);
         sfx(p, 0, Sound.ITEM_TRIDENT_THROW, 0.8f, 1.3f);
         sfx(p, 2, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.9f, 0.8f);
+        sfx(p, 4, Sound.ITEM_TRIDENT_RIPTIDE_3, 0.7f, 1f);
+        sfx(p, 6, Sound.ENTITY_FIREWORK_ROCKET_BLAST, 0.8f, 0.8f);
+        sfx(p, 10, Sound.ENTITY_FIREWORK_ROCKET_TWINKLE, 0.6f, 1.1f);
         // roll: 0 mendatar, 90/-90 tegak (atas-bawah / bawah-atas), lainnya diagonal
         switch (so) {
             case DETERMINATION -> {
