@@ -354,6 +354,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         }
         cooldown(p, "blade", reduced(p, cd));
         vfx(p, so);
+        Location front = p.getLocation().add(p.getLocation().getDirection().setY(0).normalize().multiply(3));
+        later(6, () -> shatter(front, so, 8));
         p.getWorld().playSound(p.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.6f, 1.0f);
         p.getWorld().playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.4f, so == Soul.BRAVERY ? 0.7f : 1.3f);
         Vector look = p.getEyeLocation().getDirection();
@@ -369,6 +371,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                             .withCausingEntity(p).withDirectEntity(p).build());
                 else le.damage(damage * power(p), p);
                 le.getWorld().playSound(le.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.8f, 0.8f);
+                shatter(le.getLocation(), so, 4);
                 if (so == Soul.BRAVERY) le.setVelocity(look.clone().setY(0).multiply(1).setY(0.4));
                 if (so == Soul.JUSTICE) le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0));
                 if (so == Soul.PATIENCE) le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 3));
@@ -401,6 +404,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     }
                 }
                 World w = center.getWorld();
+                if (step % 3 == 0) shatter(center.clone().add(0, -2, 0), Soul.DETERMINATION, 6);
                 if (step % 2 == 0) {
                     w.spawnParticle(Particle.EXPLOSION, center, 3, 1.2, 0.5, 1.2);
                     w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.6f + step * 0.02f);
@@ -422,8 +426,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         at.setYaw(at.getYaw() + turn);
         Vector dir = at.getDirection();
         at.add(dir.clone().multiply(ahead));
-        ItemStack[] frames = new ItemStack[4];
-        for (int i = 0; i < 4; i++) {
+        ItemStack[] frames = new ItemStack[7];
+        for (int i = 0; i < 7; i++) {
             frames[i] = new ItemStack(Material.PAPER);
             ItemMeta m = frames[i].getItemMeta();
             m.setItemModel(new NamespacedKey("tridente", "slash_" + so.name().toLowerCase(Locale.ROOT) + "_" + i));
@@ -440,15 +444,18 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     new org.joml.Vector3f(size, size, size), new org.joml.Quaternionf()));
         });
         Vector move = dir.clone().multiply(speed);
-        for (int i = 1; i < life; i++) {
+        int total = life * 2 + 14; // lama tebasan terlihat
+        for (int i = 1; i < total; i++) {
             int tick = i;
             later(i, () -> {
                 if (!d.isValid()) return;
-                d.setItemStack(frames[Math.min(3, tick * 4 / life)]);
-                if (speed != 0) d.teleport(d.getLocation().add(move));
+                int hold = total / 2;
+                int frame = tick < 2 ? 0 : tick < 4 ? 1 : tick < hold ? 2 : 3 + (tick - hold) * 4 / (total - hold);
+                d.setItemStack(frames[Math.min(6, frame)]);
+                if (speed != 0 && tick < life) d.teleport(d.getLocation().add(move));
             });
         }
-        later(life, d::remove);
+        later(total, d::remove);
     }
 
     private void later(long ticks, Runnable r) { Bukkit.getScheduler().runTaskLater(this, r, ticks); }
@@ -489,6 +496,41 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     private void sfx(Player p, long delay, Sound sound, float volume, float pitch) {
         later(delay, () -> { if (p.isOnline()) p.getWorld().playSound(p.getLocation(), sound, volume, pitch); });
+    }
+
+    // Efek hantaman: pecahan blok terpental (hiasan saja, dunia tidak berubah)
+    private void shatter(Location at, Soul so, int pieces) {
+        Material m = switch (so) {
+            case DETERMINATION, BRAVERY -> Material.MAGMA_BLOCK;
+            case JUSTICE -> Material.GOLD_BLOCK;
+            case KINDNESS -> Material.MOSS_BLOCK;
+            case PATIENCE -> Material.PACKED_ICE;
+            case INTEGRITY -> Material.BLUE_ICE;
+            case PERSEVERANCE -> Material.AMETHYST_BLOCK;
+        };
+        World w = at.getWorld();
+        w.spawnParticle(Particle.BLOCK, at.clone().add(0, 0.3, 0), 25, 0.7, 0.3, 0.7, m.createBlockData());
+        if (so == Soul.DETERMINATION || so == Soul.BRAVERY)
+            w.spawnParticle(Particle.LAVA, at, 6, 0.6, 0.2, 0.6, 0);
+        for (int i = 0; i < pieces; i++) {
+            var r = ThreadLocalRandom.current();
+            float size = (float) r.nextDouble(0.2, 0.5);
+            BlockDisplay d = w.spawn(at.clone(), BlockDisplay.class, x -> {
+                x.setBlock(m.createBlockData());
+                x.setPersistent(false);
+                x.setTeleportDuration(1);
+                x.setBrightness(new Display.Brightness(15, 15));
+                x.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(-size / 2, 0, -size / 2),
+                        new org.joml.Quaternionf().rotateXYZ(r.nextFloat() * 3, r.nextFloat() * 3, 0),
+                        new org.joml.Vector3f(size, size, size), new org.joml.Quaternionf()));
+            });
+            Vector v = new Vector(r.nextDouble(-0.25, 0.25), r.nextDouble(0.3, 0.6), r.nextDouble(-0.25, 0.25));
+            for (int t = 1; t <= 14; t++) {
+                double fall = v.getY() - 0.07 * t;
+                later(t, () -> { if (d.isValid()) d.teleport(d.getLocation().add(v.getX(), fall, v.getZ())); });
+            }
+            later(15, d::remove);
+        }
     }
 
     private void soulSfx(Player p, Soul so) {
@@ -798,6 +840,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         msg(p, "SAVE! Kembali dalam 10 detik.");
         sfx(p, 0, Sound.BLOCK_BEACON_ACTIVATE, 1f, 1.5f);
         for (int i = 7; i < 10; i++) sfx(p, i * 20L, Sound.BLOCK_NOTE_BLOCK_BELL, 1f, 0.8f + (i - 7) * 0.3f);
+        saveMarker(p, at.clone());
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (!p.isOnline() || p.isDead() || downed.containsKey(p.getUniqueId())) return;
             p.teleport(at);
@@ -806,6 +849,33 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             soulSfx(p, Soul.DETERMINATION);
             sfx(p, 0, Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 0.7f);
         }, 200);
+    }
+
+    // Tanda di titik SAVE: hati melayang, hitung mundur, dan lingkaran merah
+    private void saveMarker(Player p, Location at) {
+        TextDisplay mark = at.getWorld().spawn(at.clone().add(0, 1.6, 0), TextDisplay.class, x -> {
+            x.setPersistent(false);
+            x.setBillboard(Display.Billboard.CENTER);
+            x.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
+            x.setBrightness(new Display.Brightness(15, 15));
+        });
+        for (int t = 0; t < 200; t += 4) {
+            int tick = t;
+            later(t, () -> {
+                if (!mark.isValid()) return;
+                mark.text(Component.text()
+                        .append(Component.text(String.valueOf(Soul.DETERMINATION.glyph), NamedTextColor.WHITE).font(Key.key("tridente", "souls")))
+                        .append(Component.newline())
+                        .append(Component.text("SAVE " + p.getName() + " " + (200 - tick + 19) / 20, NamedTextColor.RED))
+                        .build());
+                ring(at, Color.RED, 1.2);
+                for (int k = 0; k < 2; k++) {
+                    double a = tick * 0.12 + k * Math.PI;
+                    dot(at.clone().add(Math.cos(a), (tick % 40) / 20.0, Math.sin(a)), Color.RED, 1.3f);
+                }
+            });
+        }
+        later(200, mark::remove);
     }
 
     // ---------- skill (Shift + F) ----------
