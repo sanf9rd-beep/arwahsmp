@@ -71,6 +71,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         Bukkit.getScheduler().runTaskTimer(this, this::hud, 4, 4);
         Bukkit.getScheduler().runTaskTimer(this, this::downTick, 2, 2);
         Bukkit.getScheduler().runTaskTimer(this, this::aura, 3, 3);
+        Bukkit.getScheduler().runTaskTimer(this, this::deliver, 20, 20);
         getServer().getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskTimer(this, this::passives, 20, 20);
         Bukkit.getScheduler().runTaskTimer(this, this::mercyTick, 1200, 1200);
@@ -81,6 +82,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         rolling.forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) land(p); });
+        new ArrayList<>(flightGiven).forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) land(p); });
         new ArrayList<>(downed.keySet()).forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) standUp(p); });
         webs.forEach(b -> { if (b.getType() == Material.COBWEB) b.setType(Material.AIR); });
         save();
@@ -162,7 +164,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         } else if (isWeapon(id(r.getResult()))) {
             Player p = (Player) e.getView().getPlayer();
             e.getInventory().setResult(WEAPONS.stream().filter(w -> w.soul() == soul(p))
-                    .findFirst().map(this::weaponItem).orElse(null));
+                    .findFirst().map(this::weaponItem).map(it -> bind(it, p.getUniqueId())).orElse(null));
         } else if (id(r.getResult()) != null && id(r.getResult()).equals("awakening_core")
                 && e.getView().getPlayer() instanceof Player p && num(p, "lv") < 5 && num(p, "mercy") < 5) {
             e.getInventory().setResult(null);
@@ -177,7 +179,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (id == null || id.equals("soul_ore")) return; // blok ore harus bisa dipasang
         if (id.equals("patience_bow")) { drawStart.put(sn.getUniqueId(), System.currentTimeMillis()); return; }
         Player p = e.getPlayer();
-        if (isWeapon(id) && !p.isSneaking() && e.getClickedBlock() != null
+        if (!p.isSneaking() && e.getClickedBlock() != null
                 && e.getClickedBlock().getType().isInteractable()) return; // peti, pintu, dll tetap bisa dibuka
         e.setCancelled(true);
         if (soul(p) == null || downed.containsKey(p.getUniqueId())) return;
@@ -268,14 +270,19 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         lore.add(Component.empty());
         lore.add(line("Pasif: " + w.info(), NamedTextColor.GOLD));
         lore.add(line("Skill jiwa: tangan kosong + Shift + F", NamedTextColor.DARK_GRAY));
+        lore.add(line("Tidak bisa rusak. Hanya bisa dibuat sekali.", NamedTextColor.DARK_GRAY));
         m.lore(lore);
+        m.setUnbreakable(true);
         it.setItemMeta(m);
     }
 
     @EventHandler public void renameOld(PlayerJoinEvent e) { // senjata lama ikut diperbarui
         for (ItemStack it : e.getPlayer().getInventory().getContents()) {
             String id = id(it);
-            WEAPONS.stream().filter(w -> w.id().equals(id)).findFirst().ifPresent(w -> dress(it, w));
+            WEAPONS.stream().filter(w -> w.id().equals(id)).findFirst().ifPresent(w -> {
+                dress(it, w);
+                if (ownerOf(it) == null && w.soul() == soul(e.getPlayer())) bind(it, e.getPlayer().getUniqueId());
+            });
         }
     }
 
@@ -286,6 +293,202 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         r.setIngredient('F', new RecipeChoice.ExactChoice(fragment()));
         r.setIngredient('X', Material.NETHERITE_SWORD);
         Bukkit.addRecipe(r);
+    }
+
+    // Senjata jiwa hanya bisa dibuat sekali; percobaan kedua meledakkan crafting table
+    @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGH)
+    public void craftOnce(org.bukkit.event.inventory.CraftItemEvent e) {
+        String id = id(e.getCurrentItem());
+        if (id == null || !isWeapon(id) || !(e.getWhoClicked() instanceof Player p) || soul(p) == null) return;
+        // hanya klik yang benar-benar menghasilkan item yang dihitung
+        boolean valid = e.isShiftClick() ? p.getInventory().firstEmpty() >= 0
+                : (e.isLeftClick() || e.isRightClick()) && e.getCursor().getType().isAir();
+        if (!valid) { e.setCancelled(true); return; }
+        String key = "crafted." + soul(p).name();
+        if (!data.getBoolean(path(p, key))) {
+            set(p, key, true);
+            save();
+            return;
+        }
+        e.setCancelled(true);
+        Location at = e.getInventory().getLocation();
+        later(1, () -> {
+            p.closeInventory(); // bahan kembali ke pemain
+            if (at == null) return;
+            Block table = at.getBlock();
+            if (table.getType() != Material.CRAFTING_TABLE) return;
+            BlockBreakEvent broken = new BlockBreakEvent(table, p);
+            if (!broken.callEvent()) return; // area dilindungi
+            table.setType(Material.AIR);
+            Location center = table.getLocation().add(0.5, 0.5, 0.5);
+            table.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, center, 1);
+            table.getWorld().spawnParticle(Particle.LAVA, center, 20, 0.5, 0.3, 0.5, 0);
+            table.getWorld().playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 0.8f);
+            shatter(center, soul(p) == null ? Soul.DETERMINATION : soul(p), 12);
+            p.setVelocity(p.getLocation().getDirection().setY(0).normalize().multiply(-0.8).setY(0.5));
+            msg(p, "Jiwamu hanya bisa melahirkan satu senjata!");
+        });
+    }
+
+    // ---------- soulbound ----------
+    private NamespacedKey ownerKey() { return new NamespacedKey(this, "owner"); }
+
+    private ItemStack bind(ItemStack it, UUID owner) {
+        ItemMeta m = it.getItemMeta();
+        m.getPersistentDataContainer().set(ownerKey(), PersistentDataType.STRING, owner.toString());
+        it.setItemMeta(m);
+        return it;
+    }
+
+    private UUID ownerOf(ItemStack it) {
+        if (!isWeapon(id(it))) return null;
+        String u = it.getItemMeta().getPersistentDataContainer().get(ownerKey(), PersistentDataType.STRING);
+        return u == null ? null : UUID.fromString(u);
+    }
+
+    // disimpan dulu di data.yml, jadi aman walau pemilik offline atau inventory penuh
+    private void queue(UUID owner, ItemStack it) {
+        List<Object> list = new ArrayList<>(data.getList(owner + ".returns", new ArrayList<>()));
+        list.add(it.clone());
+        data.set(owner + ".returns", list);
+        save();
+    }
+
+    private void deliver() {
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            List<?> list = data.getList(path(p, "returns"));
+            if (list == null || p.isDead()) continue;
+            List<Object> waiting = new ArrayList<>();
+            for (Object o : list) {
+                if (!(o instanceof ItemStack it)) continue;
+                if (p.getInventory().firstEmpty() < 0) { waiting.add(it); continue; }
+                p.getInventory().addItem(it);
+                p.playSound(p, Sound.ITEM_TRIDENT_RETURN, 1, 1);
+                msg(p, "Senjata jiwamu kembali kepadamu.");
+            }
+            set(p, "returns", waiting.isEmpty() ? null : waiting);
+            if (waiting.size() != list.size()) save();
+        }
+    }
+
+    private void returnItem(Item item) {
+        UUID owner = ownerOf(item.getItemStack());
+        if (owner == null || !item.isValid()) return;
+        ItemStack it = item.getItemStack();
+        item.getWorld().spawnParticle(Particle.END_ROD, item.getLocation(), 20, 0.2, 0.3, 0.2, 0.05);
+        item.remove();
+        queue(owner, it);
+    }
+
+    private void watch(Item item, int tick) { // tergeletak 3 detik atau jatuh ke void: pulang
+        if (!item.isValid()) return;
+        if (tick >= 60 || item.getLocation().getY() < item.getWorld().getMinHeight()) returnItem(item);
+        else later(2, () -> watch(item, tick + 2));
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void boundSpawn(ItemSpawnEvent e) {
+        if (ownerOf(e.getEntity().getItemStack()) != null) later(1, () -> watch(e.getEntity(), 0));
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void boundBurn(EntityDamageEvent e) { // lava, api, kaktus, ledakan
+        if (!(e.getEntity() instanceof Item item) || ownerOf(item.getItemStack()) == null) return;
+        e.setCancelled(true);
+        returnItem(item);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void boundDespawn(ItemDespawnEvent e) {
+        if (ownerOf(e.getEntity().getItemStack()) != null) returnItem(e.getEntity());
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void boundPickup(EntityPickupItemEvent e) {
+        UUID owner = ownerOf(e.getItem().getItemStack());
+        if (owner != null && !owner.equals(e.getEntity().getUniqueId())) e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void boundHopper(org.bukkit.event.inventory.InventoryPickupItemEvent e) {
+        if (ownerOf(e.getItem().getItemStack()) != null) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void boundDeath(PlayerDeathEvent e) { // saat mati, senjata sendiri tidak ikut jatuh
+        if (e.getKeepInventory()) return;
+        UUID dead = e.getPlayer().getUniqueId();
+        for (var drops = e.getDrops().iterator(); drops.hasNext(); ) {
+            ItemStack it = drops.next();
+            if (!dead.equals(ownerOf(it))) continue;
+            queue(dead, it);
+            drops.remove();
+        }
+    }
+
+    // Senjata jiwa tidak bisa dipindah ke penyimpanan apa pun
+    private boolean canHold(org.bukkit.event.inventory.InventoryType type) { // inventory sendiri dan alat enchant
+        return switch (type) {
+            case CRAFTING, CREATIVE, ENCHANTING, ANVIL, GRINDSTONE -> true;
+            default -> false;
+        };
+    }
+
+    private boolean bound(ItemStack it) { return it != null && ownerOf(it) != null; }
+
+    private void deny(Player p) { msg(p, "Senjata jiwa hanya bisa disimpan di inventory-mu."); }
+
+    @EventHandler(ignoreCancelled = true)
+    public void storeClick(org.bukkit.event.inventory.InventoryClickEvent e) {
+        if (!(e.getWhoClicked() instanceof Player p)) return;
+        ItemStack cursor = e.getCursor(), current = e.getCurrentItem();
+        boolean bundle = (bound(cursor) && current != null && current.getType().name().endsWith("BUNDLE"))
+                || (bound(current) && cursor.getType().name().endsWith("BUNDLE"));
+        boolean blocked = bundle;
+        if (!canHold(e.getView().getTopInventory().getType())) {
+            boolean top = e.getClickedInventory() == e.getView().getTopInventory();
+            int key = e.getHotbarButton();
+            if (top && bound(cursor)) blocked = true;
+            if (top && key >= 0 && bound(p.getInventory().getItem(key))) blocked = true;
+            if (top && e.getClick() == org.bukkit.event.inventory.ClickType.SWAP_OFFHAND
+                    && bound(p.getInventory().getItemInOffHand())) blocked = true;
+            if (!top && e.isShiftClick() && bound(current)) blocked = true;
+        }
+        if (blocked) { e.setCancelled(true); deny(p); }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void storeDrag(org.bukkit.event.inventory.InventoryDragEvent e) {
+        if (!bound(e.getOldCursor()) || canHold(e.getView().getTopInventory().getType())) return;
+        int size = e.getView().getTopInventory().getSize();
+        if (e.getRawSlots().stream().anyMatch(slot -> slot < size)) {
+            e.setCancelled(true);
+            deny((Player) e.getWhoClicked());
+        }
+    }
+
+    @EventHandler // item frame, allay, dan sejenisnya
+    public void storeEntity(PlayerInteractEntityEvent e) {
+        ItemStack held = e.getPlayer().getInventory().getItem(e.getHand());
+        if (bound(held) && (e.getRightClicked() instanceof ItemFrame || e.getRightClicked() instanceof Allay)) {
+            e.setCancelled(true);
+            deny(e.getPlayer());
+        }
+    }
+
+    @EventHandler
+    public void storeStand(PlayerArmorStandManipulateEvent e) {
+        if (bound(e.getPlayerItem())) { e.setCancelled(true); deny(e.getPlayer()); }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST) // pot hias dan rak
+    public void storeBlock(PlayerInteractEvent e) {
+        if (e.getAction() != org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK || !bound(e.getItem())) return;
+        Material m = e.getClickedBlock().getType();
+        if (m == Material.DECORATED_POT || m.name().endsWith("_SHELF")) {
+            e.setCancelled(true);
+            deny(e.getPlayer());
+        }
     }
 
     private boolean owns(Player p, String weapon) {
@@ -455,6 +658,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         try {
             for (Entity en : p.getNearbyEntities(range, range, range)) {
                 if (!(en instanceof LivingEntity le) || !p.hasLineOfSight(le)) continue;
+                if (en instanceof ArmorStand || (en instanceof Tameable pet && p.getUniqueId().equals(pet.getOwnerUniqueId()))) continue;
                 if (en instanceof Player o && (friend(p, o) || downed.containsKey(o.getUniqueId()))) continue;
                 Vector to = le.getLocation().add(0, 1, 0).toVector().subtract(p.getEyeLocation().toVector());
                 if (to.length() > range || to.lengthSquared() == 0 || to.clone().normalize().dot(look) < width) continue;
@@ -488,6 +692,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     for (int up = -depth; up <= 3; up++) {
                         Block b = center.clone().add(right.clone().multiply(side)).add(0, up, 0).getBlock();
                         if (b.getType().isAir() || b.getType().getHardness() < 0) continue; // bedrock aman
+                        if (b.getType() == Material.MUSHROOM_STEM && ores(b.getChunk()).contains(spot(b))) continue;
                         BlockBreakEvent ev = new BlockBreakEvent(b, p);
                         if (!ev.callEvent()) continue;
                         if (b.getState() instanceof org.bukkit.block.TileState) b.breakNaturally(); // isi peti tidak hilang
@@ -714,7 +919,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void spin(Player p, float yaw, int tick) {
         if (!p.isOnline() || !rolling.contains(p.getUniqueId()) || tick > 500) return;
         float next = yaw + (float) Math.min(12, 1.5 + tick / 15.0);
-        p.setRotation(next, 5);
+        try { p.setRotation(next, 5); }
+        catch (UnsupportedOperationException ex) { return; }
         later(1, () -> spin(p, next, tick + 1));
     }
 
@@ -1089,7 +1295,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             if (t == null) { s.sendMessage("Pemain harus online."); return true; }
             if (rolling.contains(t.getUniqueId())) { s.sendMessage("Tunggu animasi roll selesai."); return true; }
             if (a.length > 2 && a[2].equalsIgnoreCase("total")) data.set(t.getUniqueId().toString(), null);
-            else { set(t, "soul", null); set(t, "awakened", null); set(t, "cracks", null); set(t, "lost", null); set(t, "cd", null); }
+            else { set(t, "soul", null); set(t, "awakened", null); set(t, "cracks", null); set(t, "lost", null); set(t, "crafted", null); set(t, "cd", null); }
             refresh(t); save();
             msg(t, "Jiwamu direset. Ketik /soul roll");
             s.sendMessage("Jiwa " + t.getName() + " direset.");
@@ -1775,6 +1981,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             try { amount = Math.max(1, Math.min(64, Integer.parseInt(a[3]))); }
             catch (NumberFormatException ex) { s.sendMessage(usage); return; }
         }
+        if (isWeapon(id(it))) bind(it, t.getUniqueId());
         for (int i = 0; i < amount; i++)
             t.getInventory().addItem(it.clone()).values().forEach(rest -> t.getWorld().dropItem(t.getLocation(), rest));
         s.sendMessage("Diberikan " + amount + "x " + what + " ke " + t.getName());
