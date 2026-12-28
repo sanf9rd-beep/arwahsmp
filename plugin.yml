@@ -1,7 +1,7 @@
 name: ArwahSMP
 version: '1.0'
 main: id.tridente.TridenteSoul
-api-version: '26.3'
+api-version: '1.21.11'
 commands:
   soul:
     description: Sistem jiwa Tridente SMP
