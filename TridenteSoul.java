@@ -1100,6 +1100,10 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             rollAll(s);
             return true;
         }
+        if (sub.equals("give")) {
+            give(s, a);
+            return true;
+        }
         if (!(s instanceof Player p)) return true;
         switch (sub) {
             case "roll" -> roll(p);
@@ -1748,6 +1752,45 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     @EventHandler public void downQuit(PlayerQuitEvent e) {
         Down d = downed.get(e.getPlayer().getUniqueId());
         if (d != null) finish(e.getPlayer(), d.attacker == null ? null : Bukkit.getPlayer(d.attacker));
+    }
+
+    // ---------- /soul give ----------
+    private void give(CommandSender s, String[] a) {
+        if (!s.isOp()) { s.sendMessage("Khusus admin."); return; }
+        String usage = "/soul give <pemain> <fragment|heart|core|ore|nama jiwa> [jumlah]";
+        Player t = a.length > 2 ? Bukkit.getPlayerExact(a[1]) : null;
+        if (t == null) { s.sendMessage(usage + " (pemain harus online)"); return; }
+        String what = a[2].toLowerCase(Locale.ROOT);
+        ItemStack it = switch (what) {
+            case "fragment" -> fragment();
+            case "heart" -> soulHeart();
+            case "core" -> core();
+            case "ore" -> item("soul_ore", Material.MUSHROOM_STEM, "Soul Fragment Ore");
+            default -> WEAPONS.stream().filter(w -> w.soul().name().equalsIgnoreCase(what))
+                    .findFirst().map(this::weaponItem).orElse(null);
+        };
+        if (it == null) { s.sendMessage(usage); return; }
+        int amount = 1;
+        if (a.length > 3) {
+            try { amount = Math.max(1, Math.min(64, Integer.parseInt(a[3]))); }
+            catch (NumberFormatException ex) { s.sendMessage(usage); return; }
+        }
+        for (int i = 0; i < amount; i++)
+            t.getInventory().addItem(it.clone()).values().forEach(rest -> t.getWorld().dropItem(t.getLocation(), rest));
+        s.sendMessage("Diberikan " + amount + "x " + what + " ke " + t.getName());
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void placeOre(BlockPlaceEvent e) {
+        if (!"soul_ore".equals(id(e.getItemInHand()))) return;
+        Block b = e.getBlockPlaced();
+        later(1, () -> {
+            if (b.getType() != Material.MUSHROOM_STEM) return;
+            b.setBlockData(oreData(), false);
+            Set<String> set = ores(b.getChunk());
+            set.add(spot(b));
+            storeOres(b.getChunk(), set);
+        });
     }
 
     // ---------- loot struktur ----------
