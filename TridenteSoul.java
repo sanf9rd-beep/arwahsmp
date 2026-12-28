@@ -174,7 +174,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (e.getHand() != EquipmentSlot.HAND || !e.getAction().isRightClick()) return;
         Player sn = e.getPlayer();
         String id = id(e.getItem());
-        if (id == null) return;
+        if (id == null || id.equals("soul_ore")) return; // blok ore harus bisa dipasang
         if (id.equals("patience_bow")) { drawStart.put(sn.getUniqueId(), System.currentTimeMillis()); return; }
         Player p = e.getPlayer();
         if (isWeapon(id) && !p.isSneaking() && e.getClickedBlock() != null
