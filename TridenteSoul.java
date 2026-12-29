@@ -64,7 +64,19 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             try { java.nio.file.Files.copy(old.toPath(), file.toPath()); }
             catch (java.io.IOException ex) { getLogger().severe("Data lama gagal disalin: " + ex.getMessage()); }
         }
-        data = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
+        var yaml = new org.bukkit.configuration.file.YamlConfiguration();
+        if (file.exists()) {
+            try {
+                yaml.load(file);
+            } catch (Exception ex) { // jangan pernah menimpa data yang gagal dibaca
+                getLogger().severe("data.yml rusak, plugin dimatikan supaya data tidak tertimpa: " + ex.getMessage());
+                getLogger().severe("Pulihkan dari folder plugins/ArwahSMP/backup lalu restart.");
+                getServer().getPluginManager().disablePlugin(this);
+                return;
+            }
+            backup();
+        }
+        data = yaml;
         itemKey = new NamespacedKey("tridentesoul", "item"); // item lama tetap dikenali
         addRecipes();
         addWeapons();
@@ -84,6 +96,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        if (data == null) return;
         for (Player o : Bukkit.getOnlinePlayers()) if (cinema.contains(o.getUniqueId())) restoreCinema(o);
         rolling.forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) land(p); });
         new ArrayList<>(flightGiven).forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) land(p); });
@@ -92,7 +105,23 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         save();
     }
 
+    private void backup() { // salinan tiap server menyala, simpan 10 terbaru
+        try {
+            File dir = new File(getDataFolder(), "backup");
+            dir.mkdirs();
+            String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+            java.nio.file.Files.copy(file.toPath(), new File(dir, "data-" + stamp + ".yml").toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            File[] old = dir.listFiles((d, n) -> n.startsWith("data-"));
+            if (old != null && old.length > 10) {
+                Arrays.sort(old);
+                for (int i = 0; i < old.length - 10; i++) old[i].delete();
+            }
+        } catch (java.io.IOException ex) { getLogger().warning("Backup gagal: " + ex.getMessage()); }
+    }
+
     private void save() {
+        if (data == null) return; // data gagal dimuat
         try { data.save(file); } catch (Exception e) { getLogger().severe("Gagal menyimpan: " + e.getMessage()); }
     }
 
@@ -130,6 +159,28 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         return it;
     }
     private ItemStack fragment() { return item("soul_fragment", Material.PRISMARINE_CRYSTALS, "Soul Fragment"); }
+    private boolean addHeart(Player p) { // setengah hati, maksimal 20 hati
+        if (soul(p) == null) { msg(p, "Kamu belum punya jiwa."); return false; }
+        if (num(p, "lost") <= -20) { msg(p, "Hatimu sudah maksimal (20 hati)."); return false; }
+        set(p, "lost", num(p, "lost") - 1);
+        refresh(p);
+        p.playSound(p, Sound.ENTITY_PLAYER_LEVELUP, 1, 1.4f);
+        msg(p, "+ setengah hati. Max HP sekarang " + (20 - num(p, "lost")) / 2.0 + " hati.");
+        return true;
+    }
+
+    @EventHandler // Soul Heart tetap bisa dipakai saat membidik mob atau pemain
+    public void heartOnEntity(PlayerInteractEntityEvent e) {
+        Player p = e.getPlayer();
+        ItemStack held = p.getInventory().getItemInMainHand();
+        if (e.getHand() != EquipmentSlot.HAND || p.isSneaking() || downed.containsKey(p.getUniqueId())
+                || !"soul_heart".equals(id(held))) return;
+        e.setCancelled(true);
+        if (!addHeart(p)) return;
+        held.setAmount(held.getAmount() - 1);
+        save();
+    }
+
     private ItemStack soulHeart() { return item("soul_heart", Material.NAUTILUS_SHELL, "Soul Heart"); }
     private ItemStack core() { return item("awakening_core", Material.HEART_OF_THE_SEA, "Awakening Core"); }
     private String id(ItemStack it) {
@@ -188,11 +239,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (id.equals("soul_fragment") && num(p, "cracks") > 0) {
             set(p, "cracks", num(p, "cracks") - 1);
             msg(p, "Retakan diperbaiki. Sisa: " + num(p, "cracks"));
-        } else if (id.equals("soul_heart") && num(p, "lost") > 0) {
-            set(p, "lost", num(p, "lost") - 1);
-            refresh(p);
-            p.playSound(p, Sound.ENTITY_PLAYER_LEVELUP, 1, 1.4f);
-            msg(p, "Setengah hati kembali. Sisa hilang: " + num(p, "lost") / 2.0 + " hati");
+        } else if (id.equals("soul_heart")) {
+            if (!addHeart(p)) return;
         } else if (id.startsWith("pure_soul_") && !awakened(p)) {
             Soul so = soul(p);
             if (!id.equals("pure_soul_" + so.name().toLowerCase(Locale.ROOT))) { msg(p, "Pure Soul ini bukan untuk jiwamu."); return; }
@@ -1478,14 +1526,22 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             if (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR) continue;
             Soul so = rolling.contains(p.getUniqueId()) ? null : soul(p);
             char full = so == null ? '\uE011' : so.glyph; // abu-abu kalau belum punya jiwa
-            int hearts = Math.min(10, (int) Math.ceil(p.getAttribute(Attribute.MAX_HEALTH).getValue() / 2));
+            int total = Math.min(20, (int) Math.ceil(p.getAttribute(Attribute.MAX_HEALTH).getValue() / 2));
+            int hearts = Math.min(10, total);
             int hp = (int) Math.ceil(p.getHealth());
             StringBuilder bar = new StringBuilder("\uE100"); // geser ke kiri 91 piksel
             for (int i = 0; i < hearts; i++) {
                 bar.append(hp >= i * 2 + 2 ? full : hp == i * 2 + 1 ? (char) (full + 0x20) : '\uE010');
                 bar.append('\uE101'); // rapatkan jarak antar hati
             }
-            bar.append((char) (0xE110 + hearts)); // total lebar jadi nol supaya posisinya tetap
+            if (total > 10) { // baris kedua di atasnya
+                bar.append('\uE102'); // kembali ke kiri
+                for (int i = 10; i < total; i++) {
+                    char c = hp >= i * 2 + 2 ? full : hp == i * 2 + 1 ? (char) (full + 0x20) : '\uE010';
+                    bar.append((char) (c + 0x300)).append('\uE101');
+                }
+            }
+            bar.append((char) (0xE110 + (total > 10 ? total - 10 : total))); // total lebar jadi nol
             p.sendActionBar(Component.text(bar.toString(), NamedTextColor.WHITE).font(Key.key("tridente", "hud_bar"))
                     .shadowColor(net.kyori.adventure.text.format.ShadowColor.none()));
             // petunjuk saat membidik pemain knock
@@ -1551,10 +1607,10 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void guide(Player p) {
         List<Component> pages = new ArrayList<>();
         pages.add(Component.text("TRIDENTE SOUL\n\n/soul roll: dapat jiwa\nKlik kanan: skill pedang\nTangan kosong + Shift+F: skill jiwa\n/soul friend <nama>: teman\n/soul info: status"));
-        pages.add(Component.text("LV: naik saat membunuh, turun saat mati. Damage skill naik, max HP berkurang.\n\nMercy: naik tiap 3 jam damai. Cooldown berkurang."));
+        pages.add(Component.text("LV: naik saat membunuh, turun saat mati. Damage skill naik.\n\nMercy: naik tiap 3 jam damai. Cooldown berkurang."));
         pages.add(Component.text("Retakan: +1 tiap mati. Retakan 3 mengunci jiwa.\n\nFragment: DGD / GEG / DGD\nD diamond, G blok emas, E echo shard."));
         pages.add(Component.text("Awakening: pakai Pure Soul, item langka dari event.\n\nSenjata: susun tegak Fragment, netherite sword, Fragment."));
-        pages.add(Component.text("Mati: LV -1, Mercy -1, max HP -setengah hati.\n\nSoul Heart: DGD / GFG / DGD\nD diamond, G golden apple, F soul fragment."));
+        pages.add(Component.text("Mati: LV -1, Mercy -1, max HP -setengah hati. Soul Heart: +setengah hati, maks. 20 hati.\n\nSoul Heart: DGD / GFG / DGD\nD diamond, G golden apple, F soul fragment."));
         pages.add(Component.text("Knock\n\nJongkok + klik kiri: eksekusi\nJongkok + klik kanan: ampuni"));
         for (Weapon w : WEAPONS) {
             pages.add(Component.text(w.soul().title + "\n\n" + about(w.soul())));
@@ -1630,7 +1686,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 Soul so = soul(p);
                 if (so == null) msg(p, "Belum punya jiwa. Ketik /soul roll");
                 else msg(p, so.title + " | LV " + num(p, "lv") + " | Mercy " + num(p, "mercy")
-                        + " | Retakan " + num(p, "cracks") + "/3 | Awakening " + (awakened(p) ? "ya" : "belum") + " | Hati hilang " + num(p, "lost") / 2.0);
+                        + " | Retakan " + num(p, "cracks") + "/3 | Awakening " + (awakened(p) ? "ya" : "belum") + " | Max HP " + (20 - num(p, "lost")) / 2.0 + " hati");
                 if (so != null) explain(p, so);
             }
             case "list" -> { for (Soul so : Soul.values()) msg(p, so.title + " " + so.weight + "%"); }
@@ -2238,7 +2294,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void refresh(Player p) {
         int lv = num(p, "lv");
         if (!rolling.contains(p.getUniqueId())) p.getAttribute(Attribute.GRAVITY).setBaseValue(0.08);
-        p.getAttribute(Attribute.MAX_HEALTH).setBaseValue(20 - (lv >= 2 ? 2 : 0) - (lv >= 4 ? 2 : 0) - num(p, "lost"));
+        p.getAttribute(Attribute.MAX_HEALTH).setBaseValue(20 - num(p, "lost")); // lost negatif = hati tambahan, sampai 40 HP
         p.getAttribute(Attribute.KNOCKBACK_RESISTANCE).setBaseValue(active(p) && soul(p) == Soul.PERSEVERANCE ? 0.4 : 0);
         var board = Bukkit.getScoreboardManager().getMainScoreboard();
         Team red = board.getTeam("tridente_red");
