@@ -32,12 +32,15 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     enum Soul {
         DETERMINATION("Determination", 5, 600, Color.RED, '\uE001'),
-        BRAVERY("Bravery", 16, 45, Color.ORANGE, '\uE002'),
-        JUSTICE("Justice", 16, 45, Color.YELLOW, '\uE003'),
-        KINDNESS("Kindness", 16, 60, Color.LIME, '\uE004'),
-        PATIENCE("Patience", 16, 60, Color.AQUA, '\uE005'),
-        INTEGRITY("Integrity", 16, 30, Color.BLUE, '\uE006'),
-        PERSEVERANCE("Perseverance", 15, 60, Color.PURPLE, '\uE007');
+        BRAVERY("Bravery", 11, 45, Color.ORANGE, '\uE002'),
+        JUSTICE("Justice", 11, 45, Color.YELLOW, '\uE003'),
+        KINDNESS("Kindness", 11, 60, Color.LIME, '\uE004'),
+        PATIENCE("Patience", 11, 60, Color.AQUA, '\uE005'),
+        INTEGRITY("Integrity", 11, 30, Color.BLUE, '\uE006'),
+        PERSEVERANCE("Perseverance", 11, 60, Color.PURPLE, '\uE007'),
+        HOPE("Hope", 10, 60, Color.fromRGB(240, 214, 140), '\uE008'),
+        EMPATHY("Empathy", 10, 45, Color.fromRGB(232, 82, 150), '\uE009'),
+        SACRIFICE("Sacrifice", 9, 60, Color.fromRGB(160, 96, 48), '\uE00A');
 
         final String title; final int weight, cooldown; final Color color; final char glyph;
         Soul(String t, int w, int cd, Color c, char g) { title = t; weight = w; cooldown = cd; color = c; glyph = g; }
@@ -81,6 +84,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        for (Player o : Bukkit.getOnlinePlayers()) if (cinema.contains(o.getUniqueId())) restoreCinema(o);
         rolling.forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) land(p); });
         new ArrayList<>(flightGiven).forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) land(p); });
         new ArrayList<>(downed.keySet()).forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) standUp(p); });
@@ -98,7 +102,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void set(Player p, String k, Object v) { data.set(path(p, k), v); }
     private Soul soul(Player p) {
         String s = data.getString(path(p, "soul"));
-        return s == null ? null : Soul.valueOf(s);
+        if (s == null) return null;
+        return Soul.valueOf(s.equals("FREEDOM") ? "EMPATHY" : s.equals("FEAR") ? "SACRIFICE" : s);
     }
     private boolean active(Player p) { return soul(p) != null && num(p, "cracks") < 3; }
     private boolean awakened(Player p) { return data.getBoolean(path(p, "awakened")); }
@@ -177,6 +182,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         Player sn = e.getPlayer();
         String id = id(e.getItem());
         if (id == null || id.equals("soul_ore")) return; // blok ore harus bisa dipasang
+        if (id.equals("hope_blade")) return; // crossbow: isi dan tembak seperti biasa
         if (id.equals("patience_bow")) { drawStart.put(sn.getUniqueId(), System.currentTimeMillis()); return; }
         Player p = e.getPlayer();
         if (!p.isSneaking() && e.getClickedBlock() != null
@@ -211,7 +217,10 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             new Weapon(Soul.KINDNESS, "kindness_bloom", Material.NETHERITE_SWORD, "Evergreen Grace", "Klik kanan: heal diri 2 hati, atau pemain yang dibidik 3 hati."),
             new Weapon(Soul.PATIENCE, "patience_bow", Material.BOW, "Glacier Whisper", "Panah tarik penuh: +3 damage dan membekukan."),
             new Weapon(Soul.INTEGRITY, "integrity_mace", Material.NETHERITE_SWORD, "Azure Oath", "+3 damage saat menyerang sambil jatuh."),
-            new Weapon(Soul.PERSEVERANCE, "perseverance_crossbow", Material.NETHERITE_SWORD, "Violet Fang", "Serangan memperlambat musuh 3 detik."));
+            new Weapon(Soul.PERSEVERANCE, "perseverance_crossbow", Material.NETHERITE_SWORD, "Violet Fang", "Serangan memperlambat musuh 3 detik."),
+            new Weapon(Soul.HOPE, "hope_blade", Material.CROSSBOW, "Dawnbringer", "Panah cahaya: +3 damage dan musuh menyala."),
+            new Weapon(Soul.EMPATHY, "empathy_blade", Material.NETHERITE_SWORD, "Heartstring Wand", "+2 damage saat ada teman di dekatmu."),
+            new Weapon(Soul.SACRIFICE, "sacrifice_oath", Material.MACE, "Martyr's Mace", "+4 damage saat HP 5 hati ke bawah."));
 
     private ItemStack weaponItem(Weapon w) {
         ItemStack it = item(w.id(), w.base(), w.name());
@@ -242,6 +251,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> "Royal Bloom";
             case PATIENCE -> "Frost Volley";
             case INTEGRITY -> "Rune Circle";
+            case HOPE -> "Daybreak";
+            case EMPATHY -> "Soul Link";
+            case SACRIFICE -> "Blood Price";
             case PERSEVERANCE -> "Twin Fang";
         };
     }
@@ -256,6 +268,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> new String[]{"Tongkat kerajaan bagi jiwa yang baik hati.", "Klik kanan: heal diri, target, dan teman.", "Jeda 15 detik."};
             case PATIENCE -> new String[]{"Busur beku bagi jiwa yang sabar.", "Klik kiri: 5 panah es (jeda 18 detik).", "Tahan tarikan 2,5 detik: Frozen Shot."};
             case INTEGRITY -> new String[]{"Pedang rune bagi jiwa yang teguh.", "Klik kanan: tiga denyut rune di sekeliling.", "Jeda 22 detik."};
+            case HOPE -> new String[]{"Crossbow fajar bagi jiwa yang penuh harapan.", "Klik kiri: ledakan cahaya di sekeliling.", "Jeda 18 detik. Klik kanan: isi dan tembak."};
+            case EMPATHY -> new String[]{"Tongkat penghubung bagi jiwa yang penuh empati.", "Klik kanan teman: pulihkan dan beri perisai.", "Klik kanan ke musuh: serap darahnya. Jeda 16 detik."};
+            case SACRIFICE -> new String[]{"Gada sumpah bagi jiwa yang rela berkorban.", "Klik kanan: bayar 2 hati, loncat dan hantam.", "Jeda 20 detik."};
             case PERSEVERANCE -> new String[]{"Taring kembar bagi jiwa yang gigih.", "Klik kanan: terjang dan tarik musuh.", "Jeda 16 detik."};
         };
         ItemMeta m = it.getItemMeta();
@@ -501,7 +516,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             String tag = ar.getPersistentDataContainer().get(itemKey, PersistentDataType.STRING);
             if (tag == null) return;
             e.setDamage(e.getDamage() + (tag.equals("charged") ? 6 : 3));
-            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 2));
+            target.addPotionEffect(new PotionEffect(tag.equals("light") ? PotionEffectType.GLOWING : PotionEffectType.SLOWNESS,
+                    60, tag.equals("light") ? 0 : 2));
             return;
         }
         if (!(e.getDamager() instanceof Player p) || e.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK) return;
@@ -516,6 +532,11 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 60, 0));
             }
             case "perseverance_crossbow" -> target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 1));
+            case "empathy_blade" -> {
+                if (p.getWorld().getNearbyPlayers(p.getLocation(), 8).stream().anyMatch(o -> o != p && friend(p, o)))
+                    e.setDamage(e.getDamage() + 2);
+            }
+            case "sacrifice_oath" -> { if (p.getHealth() <= 10) e.setDamage(e.getDamage() + 4); }
             case "integrity_mace" -> { if (p.getFallDistance() > 1.5f) e.setDamage(e.getDamage() + 3); }
             default -> { }
         }
@@ -527,7 +548,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 || target instanceof AbstractVillager) return;
         Player p = e.getPlayer();
         ItemStack held = p.getInventory().getItemInMainHand();
-        if (soul(p) == null || p.isSneaking() || !isSword(held) || downed.containsKey(p.getUniqueId())) return; // Shift = ampuni
+        if (soul(p) == null || p.isSneaking() || !(isSword(held) || held.getType() == Material.MACE) || downed.containsKey(p.getUniqueId())) return; // Shift = ampuni
         String w = id(held);
         if (w == null || !isWeapon(w)) return;
         e.setCancelled(true);
@@ -595,6 +616,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> "Klik kanan: Royal Bloom. Heal diri atau pemain dibidik, plus teman di sekitar. Jeda 15 detik.";
             case PATIENCE -> "Tahan tarikan 2,5 detik: Frozen Shot (ledakan es, jeda 10 detik). Klik kiri: Frost Volley, 5 panah (jeda 18 detik). Skill jiwa: tangan kosong + Shift + F.";
             case INTEGRITY -> "Klik kanan: Rune Circle. Tiga denyut rune melukai musuh di sekitar. Jeda 22 detik.";
+            case HOPE -> "Klik kiri: Daybreak. Cahaya melukai musuh sekitar dan memberimu Regen (jeda 18 detik). Klik kanan: tembak panah cahaya.";
+            case EMPATHY -> "Klik kanan: Soul Link. Bidik teman: dia pulih 3 hati dan dapat perisai, kamu pulih 1. Bidik musuh: serap darahnya. Jeda 16 detik.";
+            case SACRIFICE -> "Klik kanan: Blood Price. Korbankan 2 hati, loncat lalu hantam tanah dengan damage besar. Jeda 20 detik.";
             case PERSEVERANCE -> "Klik kanan: Twin Fang. Menerjang dengan dua gigitan silang yang menarik musuh. Jeda 16 detik.";
         };
     }
@@ -615,6 +639,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (left(p, "blade") > 0) { msg(p, "Skill senjata siap dalam " + left(p, "blade") + " detik"); return; }
         Soul so = soul(p);
         int cd = switch (so) {
+            case EMPATHY -> 16;
+            case HOPE -> 18;
+            case SACRIFICE -> 20;
             case DETERMINATION -> 45;
             case BRAVERY, PATIENCE -> 18;
             case INTEGRITY -> 22;
@@ -642,6 +669,32 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     strike(p, so, 5, 3, -1);
                 });
             }
+            case HOPE -> {
+                strike(p, so, 6, 6, -1);
+                effect(p, PotionEffectType.REGENERATION, 5, 1);
+            }
+            case EMPATHY -> {
+                if (p.getTargetEntity(12) instanceof Player mate && friend(p, mate) && !mate.isDead()
+                        && !downed.containsKey(mate.getUniqueId())) {
+                    mend(mate, 6); // teman pulih 3 hati, pemakai 1 hati
+                    mend(p, 2);
+                    burst(mate, so);
+                    effect(mate, PotionEffectType.ABSORPTION, 10, 1); // perisai 4 hati tambahan
+                    effect(mate, PotionEffectType.RESISTANCE, 6, 0);
+                    mate.playSound(mate, Sound.ITEM_SHIELD_BLOCK, 1, 1.4f);
+                    msg(mate, p.getName() + " melindungimu dengan perisai.");
+                    shield(mate, so.color, 0);
+                } else if (strike(p, so, 12, 6, 0.95) > 0 && !p.isDead()) {
+                    mend(p, 4);
+                }
+            }
+            case SACRIFICE -> {
+                p.setHealth(Math.max(2, p.getHealth() - 4)); // harga hantaman: 2 hati
+                later(15, () -> {
+                    strike(p, so, 5.5, 12, -1);
+                    if (p.isOnline()) shatter(p.getLocation(), so, 14);
+                });
+            }
             case PERSEVERANCE -> {
                 strike(p, so, 6, 4, 0.4);
                 later(12, () -> strike(p, so, 6, 4, 0.4));
@@ -650,9 +703,25 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         }
     }
 
+    // kubah perisai yang berputar mengikuti teman selama 6 detik
+    private void shield(Player t, Color c, int tick) {
+        if (!t.isOnline() || t.isDead() || tick > 120) return;
+        for (int i = 0; i < 24; i++) {
+            double y = 1 - 2.0 * (i + 0.5) / 24, r = Math.sqrt(1 - y * y), a = i * 2.39996 + tick * 0.12;
+            dot(t.getLocation().add(Math.cos(a) * r * 1.3, 1 + y * 1.3, Math.sin(a) * r * 1.3), c, 0.9f);
+        }
+        later(4, () -> shield(t, c, tick + 4));
+    }
+
+    private void mend(Player t, double amount) {
+        t.setHealth(Math.min(t.getAttribute(Attribute.MAX_HEALTH).getValue(), t.getHealth() + amount));
+        t.getWorld().spawnParticle(Particle.HEART, t.getLocation().add(0, 2, 0), 5, 0.4, 0.3, 0.4);
+    }
+
     // width: -1 = sekeliling, mendekati 1 = lurus ke depan
-    private void strike(Player p, Soul so, double range, double damage, double width) {
-        if (!p.isOnline() || p.isDead() || downed.containsKey(p.getUniqueId())) return;
+    private int strike(Player p, Soul so, double range, double damage, double width) {
+        if (!p.isOnline() || p.isDead() || downed.containsKey(p.getUniqueId())) return 0;
+        int hits = 0;
         Vector look = p.getEyeLocation().getDirection();
         slashing.add(p.getUniqueId());
         try {
@@ -666,6 +735,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     le.damage(damage * power(p), org.bukkit.damage.DamageSource.builder(org.bukkit.damage.DamageType.MAGIC)
                             .withCausingEntity(p).withDirectEntity(p).build());
                 else le.damage(damage * power(p), p);
+                hits++;
                 le.getWorld().playSound(le.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.8f, 0.8f);
                 shatter(le.getLocation(), so, 4);
                 if (so == Soul.BRAVERY) le.setVelocity(new Vector(0, 0.8, 0));
@@ -676,6 +746,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         } finally {
             slashing.remove(p.getUniqueId());
         }
+        return hits;
     }
 
     private void split(Player p) { // parit selebar 5: 3 blok masuk tanah, 4 blok ke atas, sejauh 16 blok
@@ -806,6 +877,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> Material.MOSS_BLOCK;
             case PATIENCE -> Material.PACKED_ICE;
             case INTEGRITY -> Material.BLUE_ICE;
+            case HOPE -> Material.QUARTZ_BLOCK;
+            case EMPATHY -> Material.PINK_CONCRETE;
+            case SACRIFICE -> Material.BROWN_TERRACOTTA;
             case PERSEVERANCE -> Material.AMETHYST_BLOCK;
         };
         World w = at.getWorld();
@@ -853,7 +927,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void pose(Player p, Soul so) {
         Vector flat = p.getLocation().getDirection().setY(0).normalize();
         switch (so) {
-            case BRAVERY -> { // loncat lalu menghantam
+            case BRAVERY, SACRIFICE -> { // loncat lalu menghantam
                 hop(p, new Vector(0, 0.85, 0));
                 later(10, () -> {
                     if (p.isOnline() && !p.isDead()) p.setVelocity(flat.clone().multiply(0.6).setY(-1.1));
@@ -898,7 +972,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         for (int k = 0; k < 3; k++) {
             double a = tick * 0.25 + k * Math.PI * 2 / 3;
             dot(p.getLocation().add(Math.cos(a) * 1.2, 0.2 + (tick % 30) / 15.0, Math.sin(a) * 1.2),
-                    Soul.values()[(tick / 6 + k) % 7].color, 1.3f);
+                    Soul.values()[(tick / 6 + k) % Soul.values().length].color, 1.3f);
         }
         if (so != null && tick % 6 == 0)
             p.getWorld().spawnParticle(Particle.END_ROD, p.getLocation(), 4, 0.6, 0.1, 0.6, 0.03);
@@ -985,6 +1059,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> Particle.HAPPY_VILLAGER;
             case PATIENCE -> Particle.SNOWFLAKE;
             case INTEGRITY -> Particle.ENCHANT;
+            case HOPE -> Particle.END_ROD;
+            case EMPATHY -> Particle.HEART;
+            case SACRIFICE -> Particle.CRIMSON_SPORE;
             case PERSEVERANCE -> Particle.WITCH;
         };
         World w = p.getWorld();
@@ -1007,6 +1084,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> new Sound[]{Sound.BLOCK_BEACON_POWER_SELECT, Sound.BLOCK_AMETHYST_BLOCK_CHIME, Sound.ENTITY_PLAYER_LEVELUP};
             case PATIENCE -> new Sound[]{Sound.BLOCK_GLASS_BREAK, Sound.ENTITY_PLAYER_HURT_FREEZE, Sound.BLOCK_AMETHYST_CLUSTER_BREAK};
             case INTEGRITY -> new Sound[]{Sound.ENTITY_BREEZE_JUMP, Sound.ITEM_TRIDENT_RIPTIDE_3, Sound.ENTITY_GENERIC_EXPLODE};
+            case HOPE -> new Sound[]{Sound.BLOCK_BEACON_ACTIVATE, Sound.BLOCK_AMETHYST_BLOCK_CHIME, Sound.ENTITY_PLAYER_LEVELUP};
+            case EMPATHY -> new Sound[]{Sound.BLOCK_AMETHYST_BLOCK_CHIME, Sound.BLOCK_BEACON_POWER_SELECT, Sound.ENTITY_ALLAY_AMBIENT_WITH_ITEM};
+            case SACRIFICE -> new Sound[]{Sound.ENTITY_WARDEN_HEARTBEAT, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, Sound.ITEM_TOTEM_USE};
             case PERSEVERANCE -> new Sound[]{Sound.BLOCK_CHAIN_BREAK, Sound.ENTITY_EVOKER_CAST_SPELL, Sound.ENTITY_SPIDER_AMBIENT};
         };
         for (int i = 0; i < set.length; i++) sfx(p, i * 4L, set[i], so == Soul.INTEGRITY && i == 2 ? 0.4f : 0.9f, 1f + i * 0.15f);
@@ -1074,6 +1154,24 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     sfx(p, i * 12L, Sound.ENTITY_EVOKER_CAST_SPELL, 0.6f, 1.2f);
                 }
             }
+            case HOPE -> {
+                cutAt(p, so, 0, 0, 5f);
+                cutAt(p, so, 4, 90, 3.5f);
+                sfx(p, 2, Sound.BLOCK_BEACON_ACTIVATE, 1f, 1.6f);
+            }
+            case EMPATHY -> {
+                cutAt(p, so, 0, 25, 3.5f);
+                cutAt(p, so, 5, 155, 3.5f);
+                sfx(p, 0, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 0.8f);
+                sfx(p, 5, Sound.BLOCK_BEACON_POWER_SELECT, 0.8f, 1.5f);
+            }
+            case SACRIFICE -> {
+                cutAt(p, so, 14, 90, 4.5f);
+                cutAt(p, so, 16, 0, 5f);
+                sfx(p, 15, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1f, 0.7f);
+                sfx(p, 0, Sound.ENTITY_WARDEN_HEARTBEAT, 2f, 0.7f);
+                sfx(p, 3, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.6f);
+            }
             case PERSEVERANCE -> {
                 cutAt(p, so, 0, 45, 3.5f);
                 cutAt(p, so, 2, 135, 3.5f);
@@ -1096,7 +1194,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     public void swingVfx(io.papermc.paper.event.player.PlayerArmSwingEvent e) { // combo klik kiri 1-2-3
         Player p = e.getPlayer();
         String w = id(p.getInventory().getItemInMainHand());
-        if (e.getHand() != EquipmentSlot.HAND || w == null || !isWeapon(w) || w.equals("patience_bow") || !owns(p, w)) return;
+        if (e.getHand() != EquipmentSlot.HAND || w == null || !isWeapon(w) || w.equals("patience_bow") || w.equals("hope_blade") || !owns(p, w)) return;
         if (downed.containsKey(p.getUniqueId()) || p.getTargetBlockExact(4) != null) return; // diam saat menambang
         long now = System.currentTimeMillis(), last = lastSwing.getOrDefault(p.getUniqueId(), 0L);
         if (now - last < 450) return;
@@ -1112,6 +1210,13 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void frostShoot(EntityShootBowEvent e) {
+        if (e.getEntity() instanceof Player h && "hope_blade".equals(id(e.getBow())) && owns(h, "hope_blade")
+                && e.getProjectile() instanceof AbstractArrow light) {
+            light.getPersistentDataContainer().set(itemKey, PersistentDataType.STRING, "light");
+            sfx(h, 0, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 1.5f);
+            beam(light, 0);
+            return;
+        }
         if (!(e.getEntity() instanceof Player p) || !"patience_bow".equals(id(e.getBow())) || !owns(p, "patience_bow")) return;
         Long start = drawStart.remove(p.getUniqueId());
         if (e.getForce() < 0.95f || !(e.getProjectile() instanceof AbstractArrow ar)) return; // harus tarik penuh
@@ -1126,6 +1231,13 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         }
         sfx(p, 0, Sound.BLOCK_GLASS_BREAK, 0.6f, 1.6f);
         frost(ar, charged ? "charged" : "frost");
+    }
+
+    private void beam(AbstractArrow ar, int tick) { // jejak cahaya panah Hope
+        if (!ar.isValid() || ar.isInBlock() || tick > 100) return;
+        dot(ar.getLocation(), Soul.HOPE.color, 1.6f);
+        ar.getWorld().spawnParticle(Particle.END_ROD, ar.getLocation(), 1, 0.05, 0.05, 0.05, 0.01);
+        later(1, () -> beam(ar, tick + 1));
     }
 
     // tandai panah dan beri jejak es
@@ -1163,6 +1275,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     public void volleyClick(PlayerInteractEvent e) {
         if (e.getHand() == EquipmentSlot.HAND && e.getAction().isLeftClick() && "patience_bow".equals(id(e.getItem())))
             volley(e.getPlayer());
+        if (e.getHand() == EquipmentSlot.HAND && e.getAction().isLeftClick() && "hope_blade".equals(id(e.getItem()))
+                && !downed.containsKey(e.getPlayer().getUniqueId()))
+            slashSkill(e.getPlayer(), "hope_blade");
     }
 
     private void volley(Player p) {
@@ -1256,6 +1371,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> "Pasif: lapar lebih lambat.\nBarrier: perisai dan heal untukmu dan teman.\nCocok untuk support.";
             case PATIENCE -> "Pasif: damage naik setelah sneak.\nStill: musuh melambat.\nCocok untuk penyergap.";
             case INTEGRITY -> "Pasif: tanpa fall damage.\nLeap: lompat tinggi.\nCocok untuk mobilitas.";
+            case HOPE -> "Pasif: Absorption saat HP rendah.\nLight: hapus efek buruk dan Regen untukmu dan teman.\nCocok untuk penyelamat tim.";
+            case EMPATHY -> "Pasif: Resistance saat ada teman sekarat di dekatmu.\nCalm: musuh sekitar lemah dan lambat.\nCocok untuk penenang tim.";
+            case SACRIFICE -> "Pasif: Resistance saat HP rendah.\nOffering: korbankan HP, teman pulih dan kamu dapat Strength.\nCocok untuk pelindung nekat.";
             case PERSEVERANCE -> "Pasif: tahan knockback.\nWeb: jaring musuh.\nCocok untuk menahan lawan.";
         };
     }
@@ -1341,10 +1459,15 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void msg(Player p, String t) { p.sendMessage(Component.text("[Soul] " + t, NamedTextColor.LIGHT_PURPLE)); }
 
     private void show(Player p, Soul so, String sub) {
+        card(p, so, sub, 0, 700, 200);
+    }
+
+    // logo jiwa di atas, teks bergradasi di bawahnya
+    private void card(Player p, Soul so, String text, long in, long stay, long out) {
         p.showTitle(Title.title(
-                Component.text(String.valueOf(so.glyph), NamedTextColor.WHITE).font(Key.key("tridente", "souls")),
-                Component.text(sub, net.kyori.adventure.text.format.TextColor.color(so.color.asRGB())),
-                Title.Times.times(java.time.Duration.ZERO, java.time.Duration.ofMillis(700), java.time.Duration.ofMillis(200))));
+                Component.text(String.valueOf(so.glyph), NamedTextColor.WHITE).font(Key.key("tridente", "badge")),
+                gradient(text, so.color),
+                Title.Times.times(java.time.Duration.ofMillis(in), java.time.Duration.ofMillis(stay), java.time.Duration.ofMillis(out))));
     }
 
     private void roll(Player p) {
@@ -1373,9 +1496,10 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             later(beat, () -> p.playSound(p, Sound.ENTITY_WARDEN_HEARTBEAT, 1.5f, 1));
         long at = 60;
         for (int i = 0; i < 28; i++) {
-            Soul frame = Soul.values()[i % 7];
+            Soul frame = Soul.values()[i % Soul.values().length];
             float pitch = 0.5f + i * 0.05f;
             double radius = 5 - i * 0.15;
+            int step = i;
             later(at, () -> {
                 if (!p.isOnline()) return;
                 show(p, frame, frame.title);
@@ -1387,6 +1511,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 p.playSound(p, Sound.BLOCK_NOTE_BLOCK_BELL, 0.6f, pitch);
                 p.playSound(p, Sound.BLOCK_NOTE_BLOCK_BASEDRUM, 0.8f, pitch);
                 ring(p.getLocation(), frame.color, radius); // cincin menyempit ke badan
+                epicTick(p, frame.color, step);
                 dot(p.getLocation().add(Math.cos(radius * 4) * 1.5, 1.2, Math.sin(radius * 4) * 1.5), frame.color, 2f);
             });
             at += 2 + i * i / 110;
@@ -1400,7 +1525,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             float pitch = 0.7f + i * 0.3f;
             later(end + 4 + i * 18L, () -> {
                 if (!p.isOnline()) return;
-                p.showTitle(Title.title(Component.empty(), Component.text(word, tint),
+                p.showTitle(Title.title(Component.empty(), gradient(word, got.color),
                         Title.Times.times(java.time.Duration.ofMillis(150), java.time.Duration.ofMillis(800), java.time.Duration.ofMillis(100))));
                 p.playSound(p, Sound.ENTITY_WARDEN_HEARTBEAT, 2, pitch);
                 p.playSound(p, Sound.BLOCK_BELL_RESONATE, 0.7f, pitch);
@@ -1424,12 +1549,27 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         });
     }
 
+    private void epicTick(Player p, Color c, int step) { // pilar cahaya, petir, dan kepakan naga
+        Location base = p.getLocation().subtract(0, 5, 0);
+        for (int k = 0; k < 6; k++) {
+            double a = k * Math.PI / 3 + step * 0.2;
+            for (double y = 0; y < 2 + step * 0.35; y += 0.6)
+                dot(base.clone().add(Math.cos(a) * 4, y, Math.sin(a) * 4), c, 1.8f);
+        }
+        if (step % 7 == 6) {
+            double a = step;
+            p.getWorld().strikeLightningEffect(base.clone().add(Math.cos(a) * 6, 0, Math.sin(a) * 6));
+        }
+        if (step % 4 == 0) p.playSound(p, Sound.ENTITY_ENDER_DRAGON_FLAP, 0.7f, 0.6f + step * 0.03f);
+        p.getWorld().spawnParticle(Particle.PORTAL, p.getLocation(), 30, 0.5, 0.8, 0.5, 1);
+    }
+
     private void zoom(Player p, int amp) {
         p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, amp, false, false, false));
     }
 
     private void flash(Player p, String text, long delay) {
-        later(delay, () -> p.showTitle(Title.title(Component.empty(), Component.text(text, NamedTextColor.GRAY))));
+        later(delay, () -> p.showTitle(Title.title(Component.empty(), gradient(text, Color.fromRGB(150, 120, 220)))));
     }
 
     private void reveal(Player p, Soul so) {
@@ -1439,10 +1579,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         p.removePotionEffect(PotionEffectType.DARKNESS);
         p.removePotionEffect(PotionEffectType.SLOWNESS);
         var tint = net.kyori.adventure.text.format.TextColor.color(so.color.asRGB());
-        p.showTitle(Title.title(
-                Component.text(String.valueOf(so.glyph), NamedTextColor.WHITE).font(Key.key("tridente", "souls")),
-                Component.text("KAMU ADALAH JIWA " + so.title.toUpperCase(Locale.ROOT), tint),
-                Title.Times.times(java.time.Duration.ofMillis(200), java.time.Duration.ofSeconds(4), java.time.Duration.ofSeconds(1))));
+        card(p, so, "✦ KAMU ADALAH JIWA " + so.title.toUpperCase(Locale.ROOT) + " ✦", 200, 4000, 800);
         p.playSound(p, Sound.UI_TOAST_CHALLENGE_COMPLETE, 1, 1);
         p.playSound(p, Sound.ITEM_TOTEM_USE, 0.5f, 1.2f);
         magicCircle(p.getLocation(), so.color);
@@ -1456,10 +1593,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         String[] words = words(so);
         later(50, () -> {
             if (!p.isOnline()) return;
-            p.showTitle(Title.title(
-                    Component.text(String.valueOf(so.glyph), NamedTextColor.WHITE).font(Key.key("tridente", "souls")),
-                    Component.text(words[0], tint),
-                    Title.Times.times(java.time.Duration.ZERO, java.time.Duration.ofSeconds(3), java.time.Duration.ofSeconds(1))));
+            card(p, so, words[0], 0, 3000, 1000);
         });
         for (int i = 0; i < words.length; i++) {
             String line = words[i];
@@ -1481,6 +1615,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> new String[]{"Hatimu hangat...", "Suka melindungi...", "Kebaikanmu bersinar..."};
             case PATIENCE -> new String[]{"Tenang...", "Menunggu saat yang tepat...", "Kesabaranmu membeku tajam..."};
             case INTEGRITY -> new String[]{"Jujur pada dirimu...", "Tak goyah...", "Pendirianmu teguh..."};
+            case HOPE -> new String[]{"Cahaya kecil...", "Tak pernah padam...", "Harapanmu bersinar..."};
+            case EMPATHY -> new String[]{"Kamu merasakannya...", "Luka mereka, lukamu juga...", "Empatimu menghubungkan hati..."};
+            case SACRIFICE -> new String[]{"Ada harga yang harus dibayar...", "Dan kamu siap membayarnya...", "Pengorbananmu diingat..."};
             case PERSEVERANCE -> new String[]{"Terus melangkah...", "Tak kenal lelah...", "Kegigihanmu mengikat..."};
         };
     }
@@ -1493,41 +1630,124 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case KINDNESS -> new String[]{"Kamu memiliki jiwa yang baik hati.", "Tanganmu diciptakan untuk menjaga, bukan hanya melawan."};
             case PATIENCE -> new String[]{"Kamu memiliki jiwa yang sabar.", "Kamu tahu, serangan terbaik datang di saat yang tepat."};
             case INTEGRITY -> new String[]{"Kamu memiliki jiwa yang teguh.", "Setinggi apa pun kamu melompat, kamu tetap jadi dirimu."};
+            case HOPE -> new String[]{"Kamu memiliki jiwa yang penuh harapan.", "Saat semua gelap, kamulah cahayanya."};
+            case EMPATHY -> new String[]{"Kamu memiliki jiwa yang penuh empati.", "Kamu tidak pernah membiarkan orang lain terluka sendirian."};
+            case SACRIFICE -> new String[]{"Kamu memiliki jiwa yang rela berkorban.", "Demi mereka, kamu berani kehilangan dirimu."};
             case PERSEVERANCE -> new String[]{"Kamu memiliki jiwa yang gigih.", "Selangkah demi selangkah, tak ada yang bisa lolos darimu."};
         };
     }
 
     @EventHandler(ignoreCancelled = true, priority = EventPriority.LOW)
     public void safeWhileRolling(EntityDamageEvent e) { // gacha gelap, jadi pemain dilindungi
-        if (rolling.contains(e.getEntity().getUniqueId())) e.setCancelled(true);
+        if (rolling.contains(e.getEntity().getUniqueId()) || cinema.contains(e.getEntity().getUniqueId())) e.setCancelled(true);
     }
 
     private boolean openingCountdown;
 
-    private void rollAll(CommandSender admin) { // untuk pembukaan server
-        if (openingCountdown) { admin.sendMessage("Hitung mundur sedang berjalan."); return; }
+    private final Set<UUID> cinema = new HashSet<>();
+
+    // Pembukaan: kamera berkeliling ke tiap peserta selama hitung mundur, lalu semua roll bersamaan
+    private void rollAll(CommandSender admin) {
+        if (openingCountdown) { admin.sendMessage("Ritual sedang berjalan."); return; }
+        List<Player> list = new ArrayList<>(Bukkit.getOnlinePlayers());
+        list.removeIf(o -> soul(o) != null || downed.containsKey(o.getUniqueId()) || o.isDead() || rolling.contains(o.getUniqueId()));
+        if (list.isEmpty()) { admin.sendMessage("Tidak ada pemain tanpa jiwa."); return; }
         openingCountdown = true;
-        for (int i = 0; i < 5; i++) {
-            int left = 5 - i;
-            later(i * 20L, () -> {
-                for (Player o : Bukkit.getOnlinePlayers()) {
-                    o.showTitle(Title.title(Component.text(String.valueOf(left), NamedTextColor.GOLD),
-                            Component.text("Ritual jiwa dimulai...", NamedTextColor.GRAY),
-                            Title.Times.times(java.time.Duration.ZERO, java.time.Duration.ofMillis(900), java.time.Duration.ofMillis(100))));
-                    o.playSound(o, Sound.BLOCK_BELL_USE, 1, 0.6f + (5 - left) * 0.15f);
-                }
-            });
+        int n = list.size();
+        int total = Math.max(300, Math.min(1200, n * 40)); // 15 detik, 2 detik per pemain, maks 60 detik
+        int per = Math.max(1, total / n);
+        for (Player o : list) {
+            o.leaveVehicle();
+            o.closeInventory();
+            set(o, "cine.mode", o.getGameMode().name());
+            set(o, "cine.loc", o.getLocation());
+            cinema.add(o.getUniqueId());
+            o.playSound(o, Sound.BLOCK_END_PORTAL_SPAWN, 0.6f, 0.6f);
         }
-        later(100, () -> {
+        save();
+        admin.sendMessage("Ritual untuk " + n + " pemain, hitung mundur " + total / 20 + " detik.");
+        cinemaTick(admin, list, per, total, 0, -1, null);
+    }
+
+    private void cinemaTick(CommandSender admin, List<Player> list, int per, int total, int tick, int shown, ItemDisplay cam) {
+        list.removeIf(o -> !o.isOnline() || !cinema.contains(o.getUniqueId()));
+        if (list.isEmpty() || tick >= total) {
+            if (cam != null) cam.remove();
+            for (Player o : list) restoreCinema(o);
             openingCountdown = false;
-            int count = 0;
-            for (Player o : Bukkit.getOnlinePlayers()) {
-                if (soul(o) != null || downed.containsKey(o.getUniqueId()) || o.isDead()) continue;
-                roll(o);
-                count++;
+            later(10, () -> list.forEach(o -> { if (o.isOnline() && soul(o) == null) roll(o); }));
+            return;
+        }
+        int index = Math.min(list.size() - 1, tick / per);
+        Player star = list.get(index);
+        Location home = data.getLocation(path(star, "cine.loc"));
+        if (home == null) home = star.getLocation();
+        if (index != shown || cam == null || !cam.isValid()) { // ganti bintang kamera
+            if (cam != null) cam.remove();
+            backToBody(star);
+            cam = home.getWorld().spawn(home.clone().add(0, 3, 4), ItemDisplay.class, x -> {
+                x.setPersistent(false);
+                x.setTeleportDuration(2);
+            });
+            magicCircle(home, Color.fromRGB(170, 90, 255));
+            home.getWorld().strikeLightningEffect(home);
+        }
+        double a = tick * 0.05;
+        Location view = home.clone().add(Math.cos(a) * 4.5, 2.6 + Math.sin(tick * 0.03), Math.sin(a) * 4.5);
+        view.setDirection(home.clone().add(0, 1.2, 0).toVector().subtract(view.toVector()));
+        cam.teleport(view);
+        for (Player o : list) {
+            if (o == star) continue;
+            if (o.getGameMode() != GameMode.SPECTATOR) o.setGameMode(GameMode.SPECTATOR);
+            if (o.getSpectatorTarget() != cam) {
+                o.teleport(view);
+                o.setSpectatorTarget(cam);
             }
-            admin.sendMessage("Ritual dimulai untuk " + count + " pemain (yang sudah punya jiwa dilewati).");
-        });
+        }
+        if (tick % 4 == 0) { // pusaran di sekitar bintang
+            for (int k = 0; k < 3; k++) {
+                double b = tick * 0.2 + k * Math.PI * 2 / 3;
+                dot(home.clone().add(Math.cos(b) * 1.5, (tick % 40) / 15.0, Math.sin(b) * 1.5),
+                        Soul.values()[(tick / 8 + k) % Soul.values().length].color, 2f);
+            }
+        }
+        if (tick % 20 == 0) {
+            int left = (total - tick) / 20;
+            Color c = Soul.values()[(tick / 20) % Soul.values().length].color;
+            for (Player o : list) {
+                o.showTitle(Title.title(gradient("✦ " + left + " ✦", c), gradient("Jiwa " + star.getName() + " sedang dipanggil...", c),
+                        Title.Times.times(java.time.Duration.ZERO, java.time.Duration.ofMillis(1100), java.time.Duration.ZERO)));
+                o.playSound(o, Sound.ENTITY_WARDEN_HEARTBEAT, 1.5f, left <= 5 ? 1.4f : 1f);
+                o.playSound(o, Sound.BLOCK_BELL_RESONATE, 0.6f, 0.6f + (total - tick) * 0.0005f);
+            }
+        }
+        ItemDisplay current = cam;
+        later(1, () -> cinemaTick(admin, list, per, total, tick + 1, index, current));
+    }
+
+    private void backToBody(Player p) { // kembali ke badan sendiri di tempat semula
+        Location home = data.getLocation(path(p, "cine.loc"));
+        String mode = data.getString(path(p, "cine.mode"));
+        if (home == null || mode == null) return;
+        if (p.getGameMode() == GameMode.SPECTATOR) p.setSpectatorTarget(null);
+        p.teleport(home);
+        p.setGameMode(GameMode.valueOf(mode));
+        p.setFallDistance(0);
+    }
+
+    private void restoreCinema(Player p) {
+        backToBody(p);
+        set(p, "cine", null);
+        cinema.remove(p.getUniqueId());
+        save();
+    }
+
+    @EventHandler public void cinemaQuit(PlayerQuitEvent e) {
+        if (cinema.contains(e.getPlayer().getUniqueId())) restoreCinema(e.getPlayer());
+    }
+
+    @EventHandler public void cinemaJoin(PlayerJoinEvent e) { // jaga-jaga kalau server mati di tengah ritual
+        if (data.contains(path(e.getPlayer(), "cine"))) restoreCinema(e.getPlayer());
     }
 
     // Hati raksasa yang berputar di atas pemain selama roll
@@ -1703,6 +1923,34 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 p.setVelocity(p.getLocation().getDirection().multiply(0.6).setY(1.2));
                 if (aw) Bukkit.getScheduler().runTaskLater(this, () -> shockwave(p, 0), 10);
             }
+            case HOPE -> {
+                for (Player o : p.getWorld().getNearbyPlayers(p.getLocation(), aw ? 12 : 6)) {
+                    if (o != p && !friend(p, o)) continue;
+                    for (PotionEffectType bad : List.of(PotionEffectType.POISON, PotionEffectType.WITHER, PotionEffectType.SLOWNESS,
+                            PotionEffectType.WEAKNESS, PotionEffectType.DARKNESS, PotionEffectType.BLINDNESS))
+                        if (!downed.containsKey(o.getUniqueId())) o.removePotionEffect(bad);
+                    effect(o, PotionEffectType.REGENERATION, 6, 1);
+                    burst(o, so);
+                }
+            }
+            case EMPATHY -> {
+                for (Player o : p.getWorld().getNearbyPlayers(p.getLocation(), aw ? 12 : 8)) {
+                    if (o == p || friend(p, o)) continue;
+                    effect(o, PotionEffectType.WEAKNESS, 6, 0);
+                    effect(o, PotionEffectType.SLOWNESS, 6, 0);
+                    if (aw) effect(o, PotionEffectType.GLOWING, 6, 0);
+                    burst(o, so);
+                }
+            }
+            case SACRIFICE -> {
+                p.setHealth(Math.max(2, p.getHealth() - 6)); // korbankan sampai 3 hati
+                effect(p, PotionEffectType.STRENGTH, 8, aw ? 1 : 0);
+                for (Player o : p.getWorld().getNearbyPlayers(p.getLocation(), 8)) {
+                    if (o == p || !friend(p, o) || o.isDead() || downed.containsKey(o.getUniqueId())) continue;
+                    o.setHealth(Math.min(o.getAttribute(Attribute.MAX_HEALTH).getValue(), o.getHealth() + 8));
+                    burst(o, so);
+                }
+            }
             case PERSEVERANCE -> web(target, aw ? 1 : 0);
             default -> { }
         }
@@ -1769,6 +2017,14 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             if (!active(p)) continue;
             Soul so = soul(p);
             if (so == Soul.DETERMINATION && p.getHealth() <= 6) effect(p, PotionEffectType.REGENERATION, 3, 0);
+            if (so == Soul.HOPE && p.getHealth() <= 8 && left(p, "hope") == 0) {
+                effect(p, PotionEffectType.ABSORPTION, 10, 0);
+                cooldown(p, "hope", 60);
+            }
+            if (so == Soul.EMPATHY && p.getWorld().getNearbyPlayers(p.getLocation(), 8).stream()
+                    .anyMatch(o -> o != p && friend(p, o) && o.getHealth() <= 8))
+                effect(p, PotionEffectType.RESISTANCE, 3, 0);
+            if (so == Soul.SACRIFICE && p.getHealth() <= 6) effect(p, PotionEffectType.RESISTANCE, 3, 0);
             if (so == Soul.BRAVERY && p.getHealth() <= 8) effect(p, PotionEffectType.STRENGTH, 3, 0);
             for (Player o : p.getWorld().getNearbyPlayers(p.getLocation(), 8)) {
                 if (o == p || !active(o) || !friend(p, o)) continue;
