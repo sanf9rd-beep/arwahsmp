@@ -137,7 +137,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private boolean active(Player p) { return soul(p) != null && num(p, "cracks") < 3; }
     private boolean awakened(Player p) { return data.getBoolean(path(p, "awakened")); }
     private boolean friend(Player owner, Player other) {
-        return data.getStringList(path(owner, "friends")).contains(other.getUniqueId().toString());
+        String team = teamOf(owner);
+        return (team != null && team.equals(teamOf(other)))
+                || data.getStringList(path(owner, "friends")).contains(other.getUniqueId().toString());
     }
     private long left(Player p, String k) {
         return Math.max(0, (data.getLong(path(p, "cd." + k)) - System.currentTimeMillis() + 999) / 1000);
@@ -149,11 +151,30 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private double power(Player p) { return 1 + 0.05 * num(p, "lv"); }
 
     // ---------- items ----------
+    // urutan ini harus sama dengan yang dipakai membuat pack 1.20
+    private static final List<String> LEGACY = legacyIds();
+    private static List<String> legacyIds() {
+        List<String> ids = new ArrayList<>(List.of("soul_fragment", "soul_heart", "soul_ore", "determination_sword", "bravery_axe",
+                "justice_spear", "kindness_bloom", "patience_bow", "integrity_mace", "perseverance_crossbow", "hope_blade",
+                "empathy_blade", "sacrifice_oath"));
+        String[] souls = {"determination", "bravery", "justice", "kindness", "patience", "integrity", "perseverance", "hope", "empathy", "sacrifice"};
+        for (String so : souls) ids.add("pure_soul_" + so);
+        for (String so : souls) ids.add("orb_" + so);
+        for (String so : souls) for (int i = 0; i < 7; i++) ids.add("slash_" + so + "_" + i);
+        return ids;
+    }
+
+    private void legacy(ItemMeta m, String id) {
+        int n = LEGACY.indexOf(id);
+        if (n >= 0) m.setCustomModelData(7300 + n);
+    }
+
     private ItemStack item(String id, Material base, String name) {
         ItemStack it = new ItemStack(base);
         ItemMeta m = it.getItemMeta();
         m.displayName(Component.text(name, NamedTextColor.LIGHT_PURPLE));
         m.setItemModel(new NamespacedKey("tridente", id));
+        legacy(m, id);
         m.getPersistentDataContainer().set(itemKey, PersistentDataType.STRING, id);
         it.setItemMeta(m);
         return it;
@@ -199,7 +220,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         h.shape("DGD", "GFG", "DGD");
         h.setIngredient('D', Material.DIAMOND);
         h.setIngredient('G', Material.GOLDEN_APPLE);
-        h.setIngredient('F', new RecipeChoice.ExactChoice(fragment()));
+        h.setIngredient('F', Material.PRISMARINE_CRYSTALS);
         Bukkit.addRecipe(h);
     }
 
@@ -211,6 +232,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (!ours) {
             for (ItemStack it : e.getInventory().getMatrix())
                 if (id(it) != null) { e.getInventory().setResult(null); return; }
+        } else if (Arrays.stream(e.getInventory().getMatrix()).anyMatch(it -> it != null
+                && it.getType() == Material.PRISMARINE_CRYSTALS && !"soul_fragment".equals(id(it)))) {
+            e.getInventory().setResult(null); // prismarine biasa bukan Soul Fragment
         } else if (isWeapon(id(r.getResult()))) {
             Player p = (Player) e.getView().getPlayer();
             e.getInventory().setResult(WEAPONS.stream().filter(w -> w.soul() == soul(p))
@@ -341,6 +365,17 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         it.setItemMeta(m);
     }
 
+    @EventHandler public void stampOld(PlayerJoinEvent e) {
+        for (var inv : List.of(e.getPlayer().getInventory(), e.getPlayer().getEnderChest()))
+            for (ItemStack it : inv.getContents()) {
+                String id = id(it);
+                if (id == null) continue;
+                ItemMeta m = it.getItemMeta();
+                legacy(m, id);
+                it.setItemMeta(m);
+            }
+    }
+
     @EventHandler public void renameOld(PlayerJoinEvent e) { // senjata lama ikut diperbarui
         for (ItemStack it : e.getPlayer().getInventory().getContents()) {
             String id = id(it);
@@ -356,7 +391,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void addWeapons() {
         ShapedRecipe r = new ShapedRecipe(new NamespacedKey(this, "soul_sword"), weaponItem(WEAPONS.get(0)));
         r.shape("F", "X", "F");
-        r.setIngredient('F', new RecipeChoice.ExactChoice(fragment()));
+        r.setIngredient('F', Material.PRISMARINE_CRYSTALS);
         r.setIngredient('X', Material.NETHERITE_SWORD);
         Bukkit.addRecipe(r);
     }
@@ -658,7 +693,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     @EventHandler
     public void crafter(CrafterCraftEvent e) { // blok Crafter tidak punya jiwa
-        if (isWeapon(id(e.getResult()))) e.setCancelled(true);
+        if (id(e.getResult()) != null) e.setCancelled(true);
     }
 
     private String skillText(Soul so) {
@@ -994,6 +1029,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             frames[i] = new ItemStack(Material.PAPER);
             ItemMeta m = frames[i].getItemMeta();
             m.setItemModel(new NamespacedKey("tridente", "slash_" + so.name().toLowerCase(Locale.ROOT) + "_" + i));
+            legacy(m, "slash_" + so.name().toLowerCase(Locale.ROOT) + "_" + i);
             frames[i].setItemMeta(m);
         }
         float size = radius * 2.05f;
@@ -1691,6 +1727,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             }
             case "list" -> { for (Soul so : Soul.values()) msg(p, so.title + " " + so.weight + "%"); }
             case "save" -> rewind(p);
+            case "team" -> teamCommand(p, a);
             case "guide" -> guide(p);
             case "friend" -> {
                 Player t = a.length > 1 ? Bukkit.getPlayerExact(a[1]) : null;
@@ -1702,9 +1739,198 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 set(p, "friends", list); save();
                 msg(p, t.getName() + (removed ? " dihapus dari teman." : " ditambahkan sebagai teman."));
             }
-            default -> msg(p, "/soul roll, guide, info, list, save, friend <nama>");
+            default -> msg(p, "/soul roll, guide, info, list, save, friend <nama>, team");
         }
         return true;
+    }
+
+    // ---------- tim ----------
+    private final Map<UUID, String> invites = new HashMap<>();
+    private final Map<UUID, Long> inviteUntil = new HashMap<>();
+    private static final Map<String, NamedTextColor> COLORS = new LinkedHashMap<>();
+    static {
+        for (String[] c : new String[][]{{"merah", "red"}, {"oranye", "gold"}, {"kuning", "yellow"}, {"hijau", "green"},
+                {"toska", "dark_aqua"}, {"biru", "blue"}, {"birumuda", "aqua"}, {"ungu", "dark_purple"}, {"pink", "light_purple"},
+                {"putih", "white"}, {"abu", "gray"}, {"hitam", "black"}})
+            COLORS.put(c[0], NamedTextColor.NAMES.value(c[1]));
+    }
+
+    private String teamOf(Player p) {
+        String id = data.getString(path(p, "team"));
+        return id != null && data.contains("teams." + id) ? id : null;
+    }
+    private String teamName(String id) { return data.getString("teams." + id + ".name", "?"); }
+    private NamedTextColor teamColor(String id) {
+        return COLORS.getOrDefault(data.getString("teams." + id + ".color", "putih"), NamedTextColor.WHITE);
+    }
+    private String findTeam(String name) {
+        var all = data.getConfigurationSection("teams");
+        if (all != null)
+            for (String id : all.getKeys(false))
+                if (teamName(id).equalsIgnoreCase(name)) return id;
+        return null;
+    }
+    private boolean badName(Player p, String name) {
+        if (!name.matches("[A-Za-z0-9_]{2,16}")) { msg(p, "Nama tim 2-16 huruf/angka tanpa spasi."); return true; }
+        return false;
+    }
+
+    // Nametag dan tab: NamaTim [NamaPemain]. LV 4-5 tetap bernama merah.
+    private void nametag(Player p) {
+        var board = Bukkit.getScoreboardManager().getMainScoreboard();
+        String id = teamOf(p);
+        boolean red = num(p, "lv") >= 4;
+        String key = id == null ? (red ? "tridente_red" : null) : "sm_" + id + (red ? "_r" : "");
+        Team now = board.getEntryTeam(p.getName());
+        if (key == null) {
+            if (now != null && (now.getName().startsWith("sm_") || now.getName().equals("tridente_red"))) now.removeEntry(p.getName());
+            return;
+        }
+        Team team = board.getTeam(key);
+        if (team == null) team = board.registerNewTeam(key);
+        if (id != null) {
+            NamedTextColor c = teamColor(id);
+            team.prefix(Component.text(teamName(id) + " [", c));
+            team.suffix(Component.text("]", c));
+            team.color(red ? NamedTextColor.RED : c);
+        } else {
+            team.color(NamedTextColor.RED);
+        }
+        team.addEntry(p.getName());
+    }
+
+    private void updateTags() { Bukkit.getOnlinePlayers().forEach(this::nametag); }
+
+    private void dropTeamBoards(String id) {
+        var board = Bukkit.getScoreboardManager().getMainScoreboard();
+        for (String key : new String[]{"sm_" + id, "sm_" + id + "_r"}) {
+            Team t = board.getTeam(key);
+            if (t != null) t.unregister();
+        }
+    }
+
+    private void tellTeam(String id, String text) {
+        for (Player o : Bukkit.getOnlinePlayers()) if (id.equals(teamOf(o))) msg(o, text);
+    }
+
+    private void removeMember(String id, String uuid) {
+        List<String> members = data.getStringList("teams." + id + ".members");
+        members.remove(uuid);
+        data.set(uuid + ".team", null);
+        String name = Bukkit.getOfflinePlayer(UUID.fromString(uuid)).getName();
+        if (name != null) {
+            Team t = Bukkit.getScoreboardManager().getMainScoreboard().getEntryTeam(name);
+            if (t != null && t.getName().startsWith("sm_")) t.removeEntry(name);
+        }
+        if (members.isEmpty()) {
+            dropTeamBoards(id);
+            data.set("teams." + id, null);
+        } else {
+            data.set("teams." + id + ".members", members);
+            if (uuid.equals(data.getString("teams." + id + ".owner"))) data.set("teams." + id + ".owner", members.get(0));
+        }
+        save();
+        updateTags();
+    }
+
+    private void teamCommand(Player p, String[] a) {
+        String sub = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
+        String arg = a.length > 2 ? a[2] : null;
+        String id = teamOf(p);
+        String me = p.getUniqueId().toString();
+        boolean owner = id != null && me.equals(data.getString("teams." + id + ".owner"));
+        switch (sub) {
+            case "create" -> {
+                if (id != null) { msg(p, "Keluar dari timmu dulu: /soul team leave"); return; }
+                if (arg == null || badName(p, arg)) { msg(p, "/soul team create <nama>"); return; }
+                if (findTeam(arg) != null) { msg(p, "Nama tim sudah dipakai."); return; }
+                String fresh = UUID.randomUUID().toString().substring(0, 8);
+                data.set("teams." + fresh + ".name", arg);
+                data.set("teams." + fresh + ".color", "putih");
+                data.set("teams." + fresh + ".owner", me);
+                data.set("teams." + fresh + ".members", new ArrayList<>(List.of(me)));
+                set(p, "team", fresh);
+                save(); updateTags();
+                msg(p, "Tim " + arg + " dibuat.");
+            }
+            case "invite" -> {
+                if (!owner) { msg(p, "Hanya ketua tim."); return; }
+                Player t = arg == null ? null : Bukkit.getPlayerExact(arg);
+                if (t == null || t == p || teamOf(t) != null) { msg(p, "Pemain harus online dan belum punya tim."); return; }
+                invites.put(t.getUniqueId(), id);
+                inviteUntil.put(t.getUniqueId(), System.currentTimeMillis() + 60_000);
+                msg(t, p.getName() + " mengundangmu ke tim " + teamName(id) + ". Ketik /soul team join (60 detik).");
+                msg(p, "Undangan dikirim ke " + t.getName());
+            }
+            case "join" -> {
+                String target = invites.get(p.getUniqueId());
+                if (id != null || target == null || !data.contains("teams." + target)
+                        || inviteUntil.getOrDefault(p.getUniqueId(), 0L) < System.currentTimeMillis()) {
+                    msg(p, "Tidak ada undangan yang berlaku."); return;
+                }
+                List<String> members = data.getStringList("teams." + target + ".members");
+                invites.remove(p.getUniqueId());
+                members.add(me);
+                data.set("teams." + target + ".members", members);
+                set(p, "team", target);
+                save(); updateTags();
+                tellTeam(target, p.getName() + " bergabung ke tim.");
+            }
+            case "leave" -> {
+                if (id == null) { msg(p, "Kamu belum punya tim."); return; }
+                tellTeam(id, p.getName() + " keluar dari tim.");
+                removeMember(id, me);
+            }
+            case "kick" -> {
+                if (!owner || arg == null) { msg(p, "Hanya ketua: /soul team kick <nama>"); return; }
+                for (String u : data.getStringList("teams." + id + ".members")) {
+                    String name = Bukkit.getOfflinePlayer(UUID.fromString(u)).getName();
+                    if (name != null && name.equalsIgnoreCase(arg) && !u.equals(me)) {
+                        tellTeam(id, name + " dikeluarkan dari tim.");
+                        removeMember(id, u);
+                        return;
+                    }
+                }
+                msg(p, "Anggota tidak ditemukan.");
+            }
+            case "rename" -> {
+                if (!owner || arg == null) { msg(p, "Hanya ketua: /soul team rename <nama>"); return; }
+                if (badName(p, arg)) return;
+                String used = findTeam(arg);
+                if (used != null && !used.equals(id)) { msg(p, "Nama tim sudah dipakai."); return; }
+                data.set("teams." + id + ".name", arg);
+                save(); updateTags();
+                tellTeam(id, "Nama tim sekarang " + arg);
+            }
+            case "color" -> {
+                if (!owner || arg == null || !COLORS.containsKey(arg.toLowerCase(Locale.ROOT))) {
+                    msg(p, "Hanya ketua: /soul team color <" + String.join("|", COLORS.keySet()) + ">"); return;
+                }
+                data.set("teams." + id + ".color", arg.toLowerCase(Locale.ROOT));
+                save(); updateTags();
+                tellTeam(id, "Warna tim sekarang " + arg.toLowerCase(Locale.ROOT));
+            }
+            case "info" -> {
+                String look = arg == null ? id : findTeam(arg);
+                if (look == null) { msg(p, "Tim tidak ditemukan."); return; }
+                List<String> members = data.getStringList("teams." + look + ".members");
+                p.sendMessage(Component.text("=== Tim " + teamName(look) + " (" + members.size() + " anggota) ===", teamColor(look)));
+                for (String u : members) {
+                    var off = Bukkit.getOfflinePlayer(UUID.fromString(u));
+                    String so = data.getString(u + ".soul");
+                    String soulName = so == null ? "belum punya jiwa" : so.charAt(0) + so.substring(1).toLowerCase(Locale.ROOT);
+                    p.sendMessage(Component.text((u.equals(data.getString("teams." + look + ".owner")) ? "★ " : "• ")
+                            + off.getName() + " - " + soulName + " - LV " + data.getInt(u + ".lv") + ", Mercy " + data.getInt(u + ".mercy"),
+                            off.isOnline() ? NamedTextColor.GREEN : NamedTextColor.GRAY));
+                }
+            }
+            case "disband" -> {
+                if (!owner) { msg(p, "Hanya ketua tim."); return; }
+                tellTeam(id, "Tim " + teamName(id) + " dibubarkan.");
+                for (String u : new ArrayList<>(data.getStringList("teams." + id + ".members"))) removeMember(id, u);
+            }
+            default -> msg(p, "/soul team create, invite, join, leave, kick, rename, color, info, disband");
+        }
     }
 
     private void msg(Player p, String t) { p.sendMessage(Component.text("[Soul] " + t, NamedTextColor.LIGHT_PURPLE)); }
@@ -2010,6 +2236,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         ItemStack it = new ItemStack(Material.PAPER);
         ItemMeta m = it.getItemMeta();
         m.setItemModel(new NamespacedKey("tridente", "orb_" + so.name().toLowerCase(Locale.ROOT)));
+        legacy(m, "orb_" + so.name().toLowerCase(Locale.ROOT));
         it.setItemMeta(m);
         return it;
     }
@@ -2296,10 +2523,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (!rolling.contains(p.getUniqueId())) p.getAttribute(Attribute.GRAVITY).setBaseValue(0.08);
         p.getAttribute(Attribute.MAX_HEALTH).setBaseValue(20 - num(p, "lost")); // lost negatif = hati tambahan, sampai 40 HP
         p.getAttribute(Attribute.KNOCKBACK_RESISTANCE).setBaseValue(active(p) && soul(p) == Soul.PERSEVERANCE ? 0.4 : 0);
-        var board = Bukkit.getScoreboardManager().getMainScoreboard();
-        Team red = board.getTeam("tridente_red");
-        if (red == null) { red = board.registerNewTeam("tridente_red"); red.color(NamedTextColor.RED); }
-        if (lv >= 4) red.addEntry(p.getName()); else red.removeEntry(p.getName());
+        nametag(p);
     }
 
     @EventHandler public void join(PlayerJoinEvent e) {
