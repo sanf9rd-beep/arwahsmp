@@ -283,8 +283,6 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         } else if (id.startsWith("pure_soul_") && !awakened(p)) {
             Soul so = soul(p);
             if (!id.equals("pure_soul_" + so.name().toLowerCase(Locale.ROOT))) { msg(p, "Pure Soul ini bukan untuk jiwamu."); return; }
-            if (holder(so) != null) { msg(p, "Awakening " + so.title + " sudah dimiliki orang lain."); return; }
-            data.set("pure." + so.name() + ".holder", p.getUniqueId().toString());
             set(p, "awakened", true);
             Bukkit.broadcast(gradient("✦ " + p.getName() + " telah membangkitkan jiwa " + so.title + "! ✦", so.color));
             soulSfx(p, so);
@@ -876,20 +874,11 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         it.setItemMeta(m);
     }
 
-    // pemegang awakening tiap jiwa: cuma satu orang
-    private String holder(Soul so) {
-        String u = data.getString("pure." + so.name() + ".holder");
-        if (u == null) return null;
-        // kalau pemiliknya sudah direset atau ganti jiwa, slotnya kosong lagi
-        boolean still = data.getBoolean(u + ".awakened") && so.name().equals(data.getString(u + ".soul"));
-        return still ? u : null;
-    }
-
     private ItemStack pureSoul(Soul so) {
         ItemStack it = item("pure_soul_" + so.name().toLowerCase(Locale.ROOT), Material.NETHER_STAR, "Pure Soul " + so.title);
         ItemMeta m = it.getItemMeta();
         m.displayName(gradient("✦ Pure Soul of " + so.title + " ✦", so.color));
-        m.lore(List.of(line("Item event. Hanya ada satu untuk jiwa " + so.title + ".", NamedTextColor.GRAY),
+        m.lore(List.of(line("Item event untuk jiwa " + so.title + ".", NamedTextColor.GRAY),
                 line("Klik kanan untuk membangkitkan senjatamu.", NamedTextColor.WHITE)));
         m.setEnchantmentGlintOverride(true);
         it.setItemMeta(m);
@@ -1764,17 +1753,6 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         }
         if (sub.equals("give")) {
             give(s, a);
-            return true;
-        }
-        if (sub.equals("pure")) {
-            Soul so = a.length > 2 && a[1].equalsIgnoreCase("reset")
-                    ? Arrays.stream(Soul.values()).filter(x -> x.name().equalsIgnoreCase(a[2])).findFirst().orElse(null) : null;
-            if (!s.isOp() || so == null) { s.sendMessage("Khusus admin: /soul pure reset <jiwa>"); return true; }
-            String old = holder(so);
-            if (old != null) data.set(old + ".awakened", null);
-            data.set("pure." + so.name(), null);
-            save();
-            s.sendMessage("Pure Soul " + so.title + " direset dan bisa diberikan lagi.");
             return true;
         }
         if (sub.equals("guarantee")) {
@@ -2947,12 +2925,6 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (what.equals("pure")) {
             Soul so = a.length > 3 ? Arrays.stream(Soul.values()).filter(x -> x.name().equalsIgnoreCase(a[3])).findFirst().orElse(null) : null;
             if (so == null || so == Soul.MONSTER) { s.sendMessage("/soul give <pemain> pure <jiwa>"); return; }
-            if (holder(so) != null || data.getBoolean("pure." + so.name() + ".given")) {
-                s.sendMessage("Pure Soul " + so.title + " sudah ada. Kalau hilang: /soul pure reset " + so.name().toLowerCase(Locale.ROOT));
-                return;
-            }
-            data.set("pure." + so.name() + ".given", true);
-            save();
             t.getInventory().addItem(pureSoul(so)).values().forEach(rest -> t.getWorld().dropItem(t.getLocation(), rest));
             s.sendMessage("Pure Soul " + so.title + " diberikan ke " + t.getName());
             return;
