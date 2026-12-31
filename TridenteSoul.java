@@ -24,6 +24,7 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scoreboard.Team;
 import org.bukkit.util.Vector;
 
+import net.kyori.adventure.text.format.TextColor;
 import java.io.File;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
@@ -40,12 +41,14 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         PERSEVERANCE("Perseverance", 11, 60, Color.PURPLE, '\uE007'),
         HOPE("Hope", 10, 60, Color.fromRGB(240, 214, 140), '\uE008'),
         EMPATHY("Empathy", 10, 45, Color.fromRGB(232, 82, 150), '\uE009'),
-        SACRIFICE("Sacrifice", 9, 60, Color.fromRGB(160, 96, 48), '\uE00A');
+        SACRIFICE("Sacrifice", 9, 60, Color.fromRGB(160, 96, 48), '\uE00A'),
+        MONSTER("Monster", 0, 0, Color.fromRGB(245, 245, 250), '\uE00B'); // khusus event
 
         final String title; final int weight, cooldown; final Color color; final char glyph;
         Soul(String t, int w, int cd, Color c, char g) { title = t; weight = w; cooldown = cd; color = c; glyph = g; }
     }
 
+    private static final Soul[] ROLLABLE = Arrays.stream(Soul.values()).filter(x -> x.weight > 0).toArray(Soul[]::new);
     private File file;
     private FileConfiguration data;
     private NamespacedKey itemKey;
@@ -81,6 +84,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         addRecipes();
         addWeapons();
         getConfig().addDefault("hancurkan-blok", true);
+        getConfig().addDefault("pengali-damage-skill", 1.5);
+        getConfig().addDefault("pengali-hitbox-skill", 1.5);
+        getConfig().addDefault("menit-mercy-otomatis", 180);
         getConfig().options().copyDefaults(true);
         saveConfig();
         Bukkit.getScheduler().runTaskTimer(this, this::hud, 4, 4);
@@ -97,6 +103,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         if (data == null) return;
+        for (Player o : Bukkit.getOnlinePlayers()) if (inRouteMenu(o)) o.closeInventory(); // item menu tidak boleh bisa diambil
         for (Player o : Bukkit.getOnlinePlayers()) if (cinema.contains(o.getUniqueId())) restoreCinema(o);
         rolling.forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) land(p); });
         new ArrayList<>(flightGiven).forEach(u -> { Player p = Bukkit.getPlayer(u); if (p != null) land(p); });
@@ -147,8 +154,14 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void cooldown(Player p, String k, int seconds) {
         set(p, "cd." + k, System.currentTimeMillis() + seconds * 1000L);
     }
-    private int reduced(Player p, int seconds) { return (int) (seconds * (1 - 0.05 * num(p, "mercy"))); }
-    private double power(Player p) { return 1 + 0.05 * num(p, "lv"); }
+    private int reduced(Player p, int seconds) {
+        double each = route(p).equals("pacifist") ? 0.08 : route(p).equals("genocide") ? 0.03 : 0.05;
+        return (int) (seconds * (1 - each * num(p, "mercy")));
+    }
+    private double power(Player p) {
+        double each = route(p).equals("genocide") ? 0.08 : route(p).equals("pacifist") ? 0.03 : 0.05;
+        return 1 + each * num(p, "lv");
+    }
 
     // ---------- items ----------
     // urutan ini harus sama dengan yang dipakai membuat pack 1.20
@@ -161,6 +174,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         for (String so : souls) ids.add("pure_soul_" + so);
         for (String so : souls) ids.add("orb_" + so);
         for (String so : souls) for (int i = 0; i < 7; i++) ids.add("slash_" + so + "_" + i);
+        ids.addAll(List.of("route_pacifist", "route_normal", "route_genocide")); // selalu tambah di paling akhir
         return ids;
     }
 
@@ -262,6 +276,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (id.equals("kindness_bloom") && !downed.containsKey(p.getUniqueId())) { bloom(p, p.getTargetEntity(10) instanceof Player t ? t : p); return; }
         if (id.equals("soul_fragment") && num(p, "cracks") > 0) {
             set(p, "cracks", num(p, "cracks") - 1);
+            refresh(p);
             msg(p, "Retakan diperbaiki. Sisa: " + num(p, "cracks"));
         } else if (id.equals("soul_heart")) {
             if (!addHeart(p)) return;
@@ -327,6 +342,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> "Rune Circle";
             case HOPE -> "Daybreak";
             case EMPATHY -> "Soul Link";
+            case MONSTER -> "-";
             case SACRIFICE -> "Blood Price";
             case PERSEVERANCE -> "Twin Fang";
         };
@@ -344,6 +360,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> new String[]{"Pedang rune bagi jiwa yang teguh.", "Klik kanan: tiga denyut rune di sekeliling.", "Jeda 22 detik."};
             case HOPE -> new String[]{"Crossbow fajar bagi jiwa yang penuh harapan.", "Klik kiri: sinar cahaya menembus tembok.", "Jeda 18 detik. Klik kanan: isi dan tembak."};
             case EMPATHY -> new String[]{"Tongkat penghubung bagi jiwa yang penuh empati.", "Klik kanan teman: pulihkan dan beri perisai.", "Klik kanan ke musuh: serap darahnya. Jeda 16 detik."};
+            case MONSTER -> new String[]{"Jiwa monster.", "Tidak punya skill.", ""};
             case SACRIFICE -> new String[]{"Gada sumpah bagi jiwa yang rela berkorban.", "Klik kanan: bayar 2 hati, loncat dan hantam.", "Jeda 20 detik."};
             case PERSEVERANCE -> new String[]{"Taring kembar bagi jiwa yang gigih.", "Klik kanan: terjang dan tarik musuh.", "Jeda 16 detik."};
         };
@@ -602,7 +619,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             String tag = ar.getPersistentDataContainer().get(itemKey, PersistentDataType.STRING);
             if (tag == null) return;
             if (ar.getShooter() instanceof Player sh && awakened(sh)) e.setDamage(e.getDamage() + 4);
-            e.setDamage(e.getDamage() + (tag.equals("charged") ? 6 : tag.equals("light") ? 7 : 3));
+            e.setDamage(e.getDamage() + (tag.equals("charged") ? 6 : tag.equals("light") ? 7 : 3) * dmgBuff());
             target.addPotionEffect(new PotionEffect(tag.equals("light") ? PotionEffectType.GLOWING : PotionEffectType.SLOWNESS,
                     60, tag.equals("light") ? 0 : 2));
             return;
@@ -648,11 +665,13 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (!owns(p, "kindness_bloom") || t.isDead() || downed.containsKey(t.getUniqueId()) || downed.containsKey(p.getUniqueId())) return;
         if (left(p, "heal") > 0) { msg(p, "Skill senjata siap dalam " + left(p, "heal") + " detik"); return; }
         double max = t.getAttribute(Attribute.MAX_HEALTH).getValue();
-        t.setHealth(Math.min(max, t.getHealth() + (t == p ? 4 : 6) + (awakened(p) ? 4 : 0)));
+        t.setHealth(Math.min(max, t.getHealth() + (t == p ? 8 : 10) + (awakened(p) ? 4 : 0)));
+        effect(t, PotionEffectType.REGENERATION, 6, 1);
+        effect(t, PotionEffectType.ABSORPTION, 10, 1);
         cooldown(p, "heal", 15);
         flourish(p, Soul.KINDNESS, "Royal Bloom");
         magicCircle(p.getLocation(), Soul.KINDNESS.color);
-        for (Player o : p.getWorld().getNearbyPlayers(p.getLocation(), 6)) {
+        for (Player o : p.getWorld().getNearbyPlayers(p.getLocation(), 6 * sizeBuff())) {
             if (o == p || o == t || !friend(p, o) || o.isDead() || downed.containsKey(o.getUniqueId())) continue;
             o.setHealth(Math.min(o.getAttribute(Attribute.MAX_HEALTH).getValue(), o.getHealth() + 4));
             burst(o, Soul.KINDNESS);
@@ -706,6 +725,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> "Klik kanan: Rune Circle. Tiga denyut rune melukai musuh di sekitar. Jeda 22 detik.";
             case HOPE -> "Klik kiri: Daybreak. Sinar 30 blok menembus tembok tanpa merusaknya, dan memberimu Regen (jeda 18 detik). Klik kanan: tembak panah cahaya.";
             case EMPATHY -> "Klik kanan: Soul Link. Bidik teman: dia pulih 3 hati dan dapat perisai, kamu pulih 1. Bidik musuh: serap darahnya. Jeda 16 detik.";
+            case MONSTER -> "Monster Soul tidak punya skill senjata bawaan.";
             case SACRIFICE -> "Klik kanan: Blood Price. Korbankan 2 hati, loncat lalu hantam tanah dengan damage besar. Jeda 20 detik.";
             case PERSEVERANCE -> "Klik kanan: Twin Fang. Menerjang dengan dua gigitan silang yang menarik musuh. Jeda 16 detik.";
         };
@@ -714,7 +734,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void explain(Player p, Soul so) {
         msg(p, "== " + so.title + " ==");
         for (String line : about(so).split("\n")) msg(p, line);
-        msg(p, so == Soul.DETERMINATION ? "Skill jiwa: Refuse otomatis, ultimate /soul save" : "Skill jiwa: tangan kosong, lalu Shift + F");
+        if (so != Soul.MONSTER) msg(p, so == Soul.DETERMINATION ? "Skill jiwa: Refuse otomatis, ultimate /soul save" : "Skill jiwa: tangan kosong, lalu Shift + F");
         WEAPONS.stream().filter(w -> w.soul() == so).forEach(w -> {
             msg(p, "Senjata: " + w.name() + " (Fragment, Netherite Sword, Fragment)");
             msg(p, skillText(so));
@@ -821,10 +841,11 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 }
                 slashing.add(p.getUniqueId());
                 try {
-                    for (LivingEntity le : at.getNearbyLivingEntities(1.6)) {
+                    for (LivingEntity le : at.getNearbyLivingEntities(1.6 * sizeBuff())) {
                         if (le == p || le instanceof ArmorStand || !hit.add(le.getUniqueId())) continue;
                         if (le instanceof Player o && (friend(p, o) || downed.containsKey(o.getUniqueId()))) continue;
-                        le.damage(10 * power(p), p);
+                        le.damage(10 * dmgBuff() * power(p), p);
+                        debuff(le, Soul.HOPE);
                         le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0));
                         shatter(le.getLocation(), Soul.HOPE, 6);
                     }
@@ -948,10 +969,36 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         crater(p, at, 1);
     }
 
+    private double dmgBuff() { return getConfig().getDouble("pengali-damage-skill", 1.5); }
+    private double sizeBuff() { return getConfig().getDouble("pengali-hitbox-skill", 1.5); }
+
+    private void hurt(LivingEntity le, PotionEffectType type, int ticks, int amp) {
+        le.addPotionEffect(new PotionEffect(type, ticks, amp));
+    }
+
+    // efek tambahan yang kena ke musuh, beda tiap jiwa
+    private void debuff(LivingEntity le, Soul so) {
+        switch (so) {
+            case DETERMINATION -> { hurt(le, PotionEffectType.WITHER, 80, 1); le.setFireTicks(60); }
+            case BRAVERY -> { hurt(le, PotionEffectType.SLOWNESS, 60, 2); hurt(le, PotionEffectType.WEAKNESS, 80, 0); }
+            case JUSTICE -> hurt(le, PotionEffectType.WEAKNESS, 100, 0);
+            case PATIENCE -> { hurt(le, PotionEffectType.MINING_FATIGUE, 80, 1); le.setFreezeTicks(le.getMaxFreezeTicks() + 60); }
+            case INTEGRITY -> { hurt(le, PotionEffectType.SLOWNESS, 40, 1); hurt(le, PotionEffectType.NAUSEA, 100, 0); }
+            case HOPE -> { hurt(le, PotionEffectType.WEAKNESS, 80, 0); hurt(le, PotionEffectType.BLINDNESS, 30, 0); }
+            case EMPATHY -> { hurt(le, PotionEffectType.WEAKNESS, 80, 1); hurt(le, PotionEffectType.SLOWNESS, 60, 0); }
+            case SACRIFICE -> { hurt(le, PotionEffectType.SLOWNESS, 60, 2); hurt(le, PotionEffectType.DARKNESS, 60, 0); }
+            case PERSEVERANCE -> hurt(le, PotionEffectType.POISON, 80, 1);
+            default -> { }
+        }
+    }
+
     // width: -1 = sekeliling, mendekati 1 = lurus ke depan
     private int strike(Player p, Soul so, double range, double damage, double width) {
         if (!p.isOnline() || p.isDead() || downed.containsKey(p.getUniqueId())) return 0;
         int hits = 0;
+        range *= sizeBuff();
+        if (width > -1) width = Math.max(-1, width - 0.35); // kerucut lebih lebar
+        damage *= dmgBuff();
         Vector look = p.getEyeLocation().getDirection();
         slashing.add(p.getUniqueId());
         try {
@@ -960,12 +1007,15 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 if (en instanceof ArmorStand || (en instanceof Tameable pet && p.getUniqueId().equals(pet.getOwnerUniqueId()))) continue;
                 if (en instanceof Player o && (friend(p, o) || downed.containsKey(o.getUniqueId()))) continue;
                 Vector to = le.getLocation().add(0, 1, 0).toVector().subtract(p.getEyeLocation().toVector());
-                if (to.length() > range || to.lengthSquared() == 0 || to.clone().normalize().dot(look) < width) continue;
+                if (to.length() > range || to.lengthSquared() == 0) continue;
+                // musuh yang menempel tetap kena walau bidikan meleset
+                if (to.clone().normalize().dot(look) < (to.length() < 3.5 ? Math.min(width, 0) : width)) continue;
                 if (so == Soul.DETERMINATION)
                     le.damage(damage * power(p), org.bukkit.damage.DamageSource.builder(org.bukkit.damage.DamageType.MAGIC)
                             .withCausingEntity(p).withDirectEntity(p).build());
                 else le.damage(damage * power(p), p);
                 hits++;
+                debuff(le, so);
                 le.getWorld().playSound(le.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.8f, 0.8f);
                 shatter(le.getLocation(), so, 4);
                 if (so == Soul.BRAVERY) le.setVelocity(new Vector(0, 0.8, 0));
@@ -1111,6 +1161,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> Material.BLUE_ICE;
             case HOPE -> Material.QUARTZ_BLOCK;
             case EMPATHY -> Material.PINK_CONCRETE;
+            case MONSTER -> Material.QUARTZ_BLOCK;
             case SACRIFICE -> Material.BROWN_TERRACOTTA;
             case PERSEVERANCE -> Material.AMETHYST_BLOCK;
         };
@@ -1204,7 +1255,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         for (int k = 0; k < 3; k++) {
             double a = tick * 0.25 + k * Math.PI * 2 / 3;
             dot(p.getLocation().add(Math.cos(a) * 1.2, 0.2 + (tick % 30) / 15.0, Math.sin(a) * 1.2),
-                    Soul.values()[(tick / 6 + k) % Soul.values().length].color, 1.3f);
+                    ROLLABLE[(tick / 6 + k) % ROLLABLE.length].color, 1.3f);
         }
         if (so != null && tick % 6 == 0)
             p.getWorld().spawnParticle(Particle.END_ROD, p.getLocation(), 4, 0.6, 0.1, 0.6, 0.03);
@@ -1293,6 +1344,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> Particle.ENCHANT;
             case HOPE -> Particle.END_ROD;
             case EMPATHY -> Particle.HEART;
+            case MONSTER -> Particle.END_ROD;
             case SACRIFICE -> Particle.CRIMSON_SPORE;
             case PERSEVERANCE -> Particle.WITCH;
         };
@@ -1318,6 +1370,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> new Sound[]{Sound.ENTITY_BREEZE_JUMP, Sound.ITEM_TRIDENT_RIPTIDE_3, Sound.ENTITY_GENERIC_EXPLODE};
             case HOPE -> new Sound[]{Sound.BLOCK_BEACON_ACTIVATE, Sound.BLOCK_AMETHYST_BLOCK_CHIME, Sound.ENTITY_PLAYER_LEVELUP};
             case EMPATHY -> new Sound[]{Sound.BLOCK_AMETHYST_BLOCK_CHIME, Sound.BLOCK_BEACON_POWER_SELECT, Sound.ENTITY_ALLAY_AMBIENT_WITH_ITEM};
+            case MONSTER -> new Sound[]{Sound.ENTITY_WARDEN_HEARTBEAT, Sound.ENTITY_ENDERMAN_STARE, Sound.ENTITY_WITHER_AMBIENT};
             case SACRIFICE -> new Sound[]{Sound.ENTITY_WARDEN_HEARTBEAT, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, Sound.ITEM_TOTEM_USE};
             case PERSEVERANCE -> new Sound[]{Sound.BLOCK_CHAIN_BREAK, Sound.ENTITY_EVOKER_CAST_SPELL, Sound.ENTITY_SPIDER_AMBIENT};
         };
@@ -1498,10 +1551,11 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         at.getWorld().spawnParticle(Particle.END_ROD, at, 40, 0.3, 0.3, 0.3, 0.2);
         at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.5f);
         at.getWorld().playSound(at, Sound.BLOCK_BEACON_POWER_SELECT, 0.8f, 1.8f);
-        for (LivingEntity le : at.getNearbyLivingEntities(3)) {
+        for (LivingEntity le : at.getNearbyLivingEntities(3 * sizeBuff())) {
             if (le == p || le == e.getHitEntity() || le instanceof ArmorStand) continue;
             if (le instanceof Player o && (friend(p, o) || downed.containsKey(o.getUniqueId()))) continue;
-            le.damage(5 * power(p), p);
+            le.damage(5 * dmgBuff() * power(p), p);
+            debuff(le, Soul.HOPE);
             le.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 60, 0));
         }
     }
@@ -1515,10 +1569,11 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         ring(at, Soul.PATIENCE.color, 3.5);
         at.getWorld().playSound(at, Sound.BLOCK_GLASS_BREAK, 1.2f, 0.6f);
         at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.4f);
-        for (LivingEntity le : at.getNearbyLivingEntities(3.5)) {
+        for (LivingEntity le : at.getNearbyLivingEntities(3.5 * sizeBuff())) {
             if (le == p || le == e.getHitEntity()) continue;
             if (le instanceof Player o && (friend(p, o) || downed.containsKey(o.getUniqueId()))) continue;
-            le.damage(5 * power(p), p);
+            le.damage(5 * dmgBuff() * power(p), p);
+            debuff(le, Soul.PATIENCE);
             le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 80, 3));
         }
     }
@@ -1635,6 +1690,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> "Pasif: tanpa fall damage.\nLeap: lompat tinggi.\nCocok untuk mobilitas.";
             case HOPE -> "Pasif: Absorption saat HP rendah.\nLight: hapus efek buruk dan Regen untukmu dan teman.\nCocok untuk penyelamat tim.";
             case EMPATHY -> "Pasif: Resistance saat ada teman sekarat di dekatmu.\nCalm: musuh sekitar lemah dan lambat.\nCocok untuk penenang tim.";
+            case MONSTER -> "Pasif: Speed, pulih setelah membunuh.\nDread 3+: Strength.\nHope 3+: Resistance.\nHanya yang lebih tinggi yang aktif.";
             case SACRIFICE -> "Pasif: Resistance saat HP rendah.\nOffering: korbankan HP, teman pulih dan kamu dapat Strength.\nCocok untuk pelindung nekat.";
             case PERSEVERANCE -> "Pasif: tahan knockback.\nWeb: jaring musuh.\nCocok untuk menahan lawan.";
         };
@@ -1660,12 +1716,32 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     @Override
     public boolean onCommand(CommandSender s, Command cmd, String label, String[] a) {
         String sub = a.length == 0 ? "" : a[0].toLowerCase(Locale.ROOT);
+        if (sub.equals("route")) {
+            if (a.length > 2 && a[1].equalsIgnoreCase("reset")) {
+                Player t = Bukkit.getPlayerExact(a[2]);
+                if (!s.isOp() || t == null) { s.sendMessage("Khusus admin: /soul route reset <pemain online>"); return true; }
+                set(t, "route", null); save(); openRoute(t);
+                s.sendMessage("Rute " + t.getName() + " direset.");
+            } else if (s instanceof Player me) {
+                if (!route(me).isEmpty()) msg(me, "Rutemu: " + route(me).toUpperCase(Locale.ROOT));
+                else if (a.length > 1) chooseRoute(me, a[1].toLowerCase(Locale.ROOT));
+                else openRoute(me);
+            }
+            return true;
+        }
         if (sub.equals("set")) {
             if (!s.isOp() || a.length < 3) { s.sendMessage("Khusus admin: /soul set <pemain> <jiwa>"); return true; }
             Player t = Bukkit.getPlayerExact(a[1]);
             Soul found = Arrays.stream(Soul.values()).filter(x -> x.name().equalsIgnoreCase(a[2])).findFirst().orElse(null);
             if (t == null || found == null) { s.sendMessage("Pemain atau jiwa tidak ditemukan."); return true; }
             set(t, "soul", found.name()); set(t, "awakened", false); refresh(t); save();
+            if (found == Soul.MONSTER) {
+                card(t, found, "✦ MONSTER SOUL ✦", 200, 4000, 800);
+                soulSfx(t, found);
+                magicCircle(t.getLocation(), found.color);
+                Bukkit.broadcast(gradient("✦ " + t.getName() + " telah menerima MONSTER SOUL ✦", found.color));
+                explain(t, found);
+            }
             s.sendMessage("Selesai.");
             return true;
         }
@@ -1705,6 +1781,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             if (!s.isOp()) { s.sendMessage("Khusus admin."); return true; }
             var t = a.length > 2 ? Bukkit.getOfflinePlayerIfCached(a[1]) : null;
             Soul want = a.length > 2 ? Arrays.stream(Soul.values()).filter(x -> x.name().equalsIgnoreCase(a[2])).findFirst().orElse(null) : null;
+            if (want == Soul.MONSTER) { s.sendMessage("Monster Soul tidak bisa lewat roll, pakai /soul set."); return true; }
             if (t == null || (want == null && !a[2].equalsIgnoreCase("off"))) {
                 s.sendMessage("/soul guarantee <pemain> <jiwa|off> (pemain harus pernah join)");
                 return true;
@@ -1721,11 +1798,11 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case "info" -> {
                 Soul so = soul(p);
                 if (so == null) msg(p, "Belum punya jiwa. Ketik /soul roll");
-                else msg(p, so.title + " | LV " + num(p, "lv") + " | Mercy " + num(p, "mercy")
-                        + " | Retakan " + num(p, "cracks") + "/3 | Awakening " + (awakened(p) ? "ya" : "belum") + " | Max HP " + (20 - num(p, "lost")) / 2.0 + " hati");
+                else msg(p, so.title + " | Rute " + (route(p).isEmpty() ? "belum dipilih" : route(p)) + " | " + lvName(p) + " " + num(p, "lv") + " | " + mercyName(p) + " " + num(p, "mercy")
+                        + " | Retakan " + num(p, "cracks") + "/3 | Awakening " + (awakened(p) ? "ya" : "belum") + (num(p, "cracks") >= 3 ? " | TERKUNCI (retak)" : "") + " | Max HP " + (20 - num(p, "lost")) / 2.0 + " hati");
                 if (so != null) explain(p, so);
             }
-            case "list" -> { for (Soul so : Soul.values()) msg(p, so.title + " " + so.weight + "%"); }
+            case "list" -> { for (Soul so : ROLLABLE) msg(p, so.title + " " + so.weight + "%"); }
             case "save" -> rewind(p);
             case "team" -> teamCommand(p, a);
             case "guide" -> guide(p);
@@ -1919,8 +1996,9 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     var off = Bukkit.getOfflinePlayer(UUID.fromString(u));
                     String so = data.getString(u + ".soul");
                     String soulName = so == null ? "belum punya jiwa" : so.charAt(0) + so.substring(1).toLowerCase(Locale.ROOT);
+                    boolean monster = "MONSTER".equals(so);
                     p.sendMessage(Component.text((u.equals(data.getString("teams." + look + ".owner")) ? "★ " : "• ")
-                            + off.getName() + " - " + soulName + " - LV " + data.getInt(u + ".lv") + ", Mercy " + data.getInt(u + ".mercy"),
+                            + off.getName() + " - " + soulName + (monster ? " - Dread " : " - LV ") + data.getInt(u + ".lv") + (monster ? ", Hope " : ", Mercy ") + data.getInt(u + ".mercy"),
                             off.isOnline() ? NamedTextColor.GREEN : NamedTextColor.GRAY));
                 }
             }
@@ -1930,6 +2008,122 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 for (String u : new ArrayList<>(data.getStringList("teams." + id + ".members"))) removeMember(id, u);
             }
             default -> msg(p, "/soul team create, invite, join, leave, kick, rename, color, info, disband");
+        }
+    }
+
+    // Monster Soul memakai nama sendiri: LV = Dread, Mercy = Hope
+    private String lvName(Player p) { return soul(p) == Soul.MONSTER ? "Dread" : "LV"; }
+    private String mercyName(Player p) { return soul(p) == Soul.MONSTER ? "Hope" : "Mercy"; }
+
+    // ---------- rute: pacifist, normal, genocide ----------
+    private final Map<UUID, Long> choosing = new HashMap<>();
+
+    private String route(Player p) { return data.getString(path(p, "route"), ""); }
+
+    @EventHandler public void routeJoin(PlayerJoinEvent e) { // berlaku untuk pemain lama dan baru
+        Player p = e.getPlayer();
+        later(60, () -> { if (p.isOnline() && route(p).isEmpty()) openRoute(p); });
+    }
+
+    // menu chest biasa: tiga hati sesuai rute
+    private static final class RouteMenu implements InventoryHolder {
+        private Inventory inventory;
+        @Override public Inventory getInventory() { return inventory; }
+    }
+
+    private static final Map<Integer, String> ROUTE_SLOTS = Map.of(11, "pacifist", 13, "normal", 15, "genocide");
+
+    private boolean inRouteMenu(Player p) {
+        return p.getOpenInventory().getTopInventory().getHolder() instanceof RouteMenu;
+    }
+
+    private void openRoute(Player p) {
+        if (inRouteMenu(p)) return;
+        if (p.isDead() || rolling.contains(p.getUniqueId()) || cinema.contains(p.getUniqueId()) || downed.containsKey(p.getUniqueId())) {
+            later(100, () -> { if (p.isOnline() && route(p).isEmpty()) openRoute(p); });
+            return;
+        }
+        choosing.putIfAbsent(p.getUniqueId(), System.currentTimeMillis() + 60_000); // aman 60 detik saat memilih
+        RouteMenu menu = new RouteMenu();
+        menu.inventory = Bukkit.createInventory(menu, 27, Component.empty()); // tanpa judul, tulisan hanya muncul saat disorot
+        ROUTE_SLOTS.forEach((slot, route) -> menu.inventory.setItem(slot, routeHeart(route)));
+        p.openInventory(menu.inventory);
+    }
+
+    private ItemStack routeHeart(String route) {
+        String[] info = switch (route) {
+            case "pacifist" -> new String[]{"Jalan pengampunan.", "Mercy diuntungkan: cooldown", "lebih cepat, Resistance, dan", "Mercy naik sendiri 2x lebih cepat."};
+            case "genocide" -> new String[]{"Jalan pertumpahan darah.", "LV diuntungkan: damage skill", "lebih besar, Strength, dan Speed."};
+            default -> new String[]{"Jalan seimbang.", "Aturan LV dan Mercy seperti biasa."};
+        };
+        ItemStack it = item("route_" + route, Material.PAPER, route);
+        ItemMeta m = it.getItemMeta();
+        m.displayName(Component.text(route.toUpperCase(Locale.ROOT), routeColor(route))
+                .decoration(net.kyori.adventure.text.format.TextDecoration.ITALIC, false));
+        List<Component> lore = new ArrayList<>();
+        for (String text : info) lore.add(line(text, NamedTextColor.GRAY));
+        lore.add(Component.empty());
+        lore.add(line("Klik untuk memilih.", NamedTextColor.YELLOW));
+        lore.add(line("Pilihan ini permanen!", NamedTextColor.RED));
+        m.lore(lore);
+        it.setItemMeta(m);
+        return it;
+    }
+
+    private TextColor routeColor(String route) {
+        return route.equals("pacifist") ? NamedTextColor.GREEN : route.equals("genocide") ? NamedTextColor.RED : NamedTextColor.GOLD;
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void routeClick(org.bukkit.event.inventory.InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof RouteMenu)) return;
+        e.setCancelled(true); // isi menu dan inventory tidak bisa dipindah
+        String route = ROUTE_SLOTS.get(e.getRawSlot());
+        if (route == null || !(e.getWhoClicked() instanceof Player p) || !(e.isLeftClick() || e.isRightClick())) return;
+        later(1, () -> {
+            if (!p.isOnline() || !inRouteMenu(p)) return;
+            chooseRoute(p, route);
+            p.closeInventory();
+        });
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void routeDrag(org.bukkit.event.inventory.InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof RouteMenu) e.setCancelled(true);
+    }
+
+    @EventHandler // ditutup sebelum memilih: buka lagi
+    public void routeClose(org.bukkit.event.inventory.InventoryCloseEvent e) {
+        if (!(e.getInventory().getHolder() instanceof RouteMenu) || !(e.getPlayer() instanceof Player p)
+                || !route(p).isEmpty() || e.getReason() == org.bukkit.event.inventory.InventoryCloseEvent.Reason.DISCONNECT) return;
+        long wait = e.getReason() == org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER ? 2 : 100;
+        if (isEnabled()) later(wait, () -> { if (p.isOnline() && route(p).isEmpty()) openRoute(p); });
+    }
+
+    @EventHandler public void routeQuit(PlayerQuitEvent e) { choosing.remove(e.getPlayer().getUniqueId()); }
+
+    private void chooseRoute(Player p, String route) {
+        if (!route(p).isEmpty()) return;
+        if (!List.of("pacifist", "normal", "genocide").contains(route)) { msg(p, "/soul route <pacifist|normal|genocide>"); return; }
+        set(p, "route", route);
+        save();
+        choosing.remove(p.getUniqueId());
+        Color c = route.equals("pacifist") ? Color.fromRGB(90, 230, 120) : route.equals("genocide") ? Color.RED : Color.fromRGB(255, 200, 60);
+        p.showTitle(Title.title(gradient(route.toUpperCase(Locale.ROOT), c), gradient("Rutemu sudah ditentukan.", c)));
+        p.playSound(p, Sound.UI_TOAST_CHALLENGE_COMPLETE, 1, route.equals("genocide") ? 0.6f : 1.2f);
+        magicCircle(p.getLocation(), c);
+    }
+
+    private void routeBuff(Player p) { // hanya untuk jiwa yang tidak retak
+        if (route(p).equals("pacifist")) {
+            if (num(p, "mercy") >= 3) effect(p, PotionEffectType.RESISTANCE, 3, 0);
+            if (num(p, "mercy") >= 5 && left(p, "bless") == 0) {
+                effect(p, PotionEffectType.ABSORPTION, 30, 0);
+                cooldown(p, "bless", 90);
+            }
+        } else if (route(p).equals("genocide")) {
+            if (num(p, "lv") >= 3) effect(p, PotionEffectType.STRENGTH, 3, 0);
+            if (num(p, "lv") >= 5) effect(p, PotionEffectType.SPEED, 3, 0);
         }
     }
 
@@ -1975,7 +2169,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             later(beat, () -> p.playSound(p, Sound.ENTITY_WARDEN_HEARTBEAT, 1.5f, 1));
         long at = 60;
         for (int i = 0; i < 28; i++) {
-            Soul frame = Soul.values()[i % Soul.values().length];
+            Soul frame = ROLLABLE[i % ROLLABLE.length];
             float pitch = 0.5f + i * 0.05f;
             double radius = 5 - i * 0.15;
             int step = i;
@@ -2096,6 +2290,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> new String[]{"Jujur pada dirimu...", "Tak goyah...", "Pendirianmu teguh..."};
             case HOPE -> new String[]{"Cahaya kecil...", "Tak pernah padam...", "Harapanmu bersinar..."};
             case EMPATHY -> new String[]{"Kamu merasakannya...", "Luka mereka, lukamu juga...", "Empatimu menghubungkan hati..."};
+            case MONSTER -> new String[]{"...", "...", "..."};
             case SACRIFICE -> new String[]{"Ada harga yang harus dibayar...", "Dan kamu siap membayarnya...", "Pengorbananmu diingat..."};
             case PERSEVERANCE -> new String[]{"Terus melangkah...", "Tak kenal lelah...", "Kegigihanmu mengikat..."};
         };
@@ -2111,6 +2306,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             case INTEGRITY -> new String[]{"Kamu memiliki jiwa yang teguh.", "Setinggi apa pun kamu melompat, kamu tetap jadi dirimu."};
             case HOPE -> new String[]{"Kamu memiliki jiwa yang penuh harapan.", "Saat semua gelap, kamulah cahayanya."};
             case EMPATHY -> new String[]{"Kamu memiliki jiwa yang penuh empati.", "Kamu tidak pernah membiarkan orang lain terluka sendirian."};
+            case MONSTER -> new String[]{"Kamu memiliki jiwa monster.", "Hatimu terbalik, tapi kekuatanmu nyata."};
             case SACRIFICE -> new String[]{"Kamu memiliki jiwa yang rela berkorban.", "Demi mereka, kamu berani kehilangan dirimu."};
             case PERSEVERANCE -> new String[]{"Kamu memiliki jiwa yang gigih.", "Selangkah demi selangkah, tak ada yang bisa lolos darimu."};
         };
@@ -2118,7 +2314,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     @EventHandler(ignoreCancelled = true, priority = EventPriority.LOW)
     public void safeWhileRolling(EntityDamageEvent e) { // gacha gelap, jadi pemain dilindungi
-        if (rolling.contains(e.getEntity().getUniqueId()) || cinema.contains(e.getEntity().getUniqueId())) e.setCancelled(true);
+        if (rolling.contains(e.getEntity().getUniqueId()) || cinema.contains(e.getEntity().getUniqueId())
+                || choosing.getOrDefault(e.getEntity().getUniqueId(), 0L) > System.currentTimeMillis()) e.setCancelled(true);
     }
 
     private boolean openingCountdown;
@@ -2187,12 +2384,12 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             for (int k = 0; k < 3; k++) {
                 double b = tick * 0.2 + k * Math.PI * 2 / 3;
                 dot(home.clone().add(Math.cos(b) * 1.5, (tick % 40) / 15.0, Math.sin(b) * 1.5),
-                        Soul.values()[(tick / 8 + k) % Soul.values().length].color, 2f);
+                        ROLLABLE[(tick / 8 + k) % ROLLABLE.length].color, 2f);
             }
         }
         if (tick % 20 == 0) {
             int left = (total - tick) / 20;
-            Color c = Soul.values()[(tick / 20) % Soul.values().length].color;
+            Color c = ROLLABLE[(tick / 20) % ROLLABLE.length].color;
             for (Player o : list) {
                 o.showTitle(Title.title(gradient("✦ " + left + " ✦", c), gradient("Jiwa " + star.getName() + " sedang dipanggil...", c),
                         Title.Times.times(java.time.Duration.ZERO, java.time.Duration.ofMillis(1100), java.time.Duration.ZERO)));
@@ -2366,6 +2563,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (!active(p)) { msg(p, "Jiwamu retak. Perbaiki dengan Soul Fragment."); return; }
         Soul so = soul(p);
         if (so == Soul.DETERMINATION) { msg(p, "Refuse aktif otomatis. Ultimate: /soul save"); return; }
+        if (so == Soul.MONSTER) { msg(p, "Monster Soul tidak punya skill, hanya pasif."); return; }
         if (left(p, "skill") > 0) { msg(p, "Cooldown " + left(p, "skill") + " detik"); return; }
         boolean aw = awakened(p);
         Player target = p.getTargetEntity(30) instanceof Player t && !friend(p, t) ? t : null;
@@ -2496,7 +2694,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (!active(p)) continue;
             Soul so = soul(p);
-            if (so == Soul.DETERMINATION && p.getHealth() <= 6) effect(p, PotionEffectType.REGENERATION, 3, 0);
+            if (so == Soul.DETERMINATION && p.getHealth() <= 6 && !p.hasPotionEffect(PotionEffectType.REGENERATION))
+                effect(p, PotionEffectType.REGENERATION, 5, 0);
             if (so == Soul.HOPE && p.getHealth() <= 8 && left(p, "hope") == 0) {
                 effect(p, PotionEffectType.ABSORPTION, 10, 0);
                 cooldown(p, "hope", 60);
@@ -2505,6 +2704,13 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     .anyMatch(o -> o != p && friend(p, o) && o.getHealth() <= 8))
                 effect(p, PotionEffectType.RESISTANCE, 3, 0);
             if (so == Soul.SACRIFICE && p.getHealth() <= 6) effect(p, PotionEffectType.RESISTANCE, 3, 0);
+            routeBuff(p);
+            if (so == Soul.MONSTER) {
+                effect(p, PotionEffectType.SPEED, 3, 0);
+                int dread = num(p, "lv"), hope = num(p, "mercy");
+                if (dread >= 3 && dread >= hope) effect(p, PotionEffectType.STRENGTH, 3, 0);
+                else if (hope >= 3) effect(p, PotionEffectType.RESISTANCE, 3, 0);
+            }
             if (so == Soul.BRAVERY && p.getHealth() <= 8) effect(p, PotionEffectType.STRENGTH, 3, 0);
             for (Player o : p.getWorld().getNearbyPlayers(p.getLocation(), 8)) {
                 if (o == p || !active(o) || !friend(p, o)) continue;
@@ -2682,15 +2888,15 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         List<Long> times = new ArrayList<>(data.getLongList(key));
         times.removeIf(time -> now - time > 3_600_000);
         long wait = 60_000 - (now - data.getLong(path(p, "mercyAt")));
-        if (times.size() >= 3) msg(p, "Mercy tidak bertambah: sudah 3 kali untuk " + t.getName() + " dalam 1 jam.");
-        else if (wait > 0) msg(p, "Mercy tidak bertambah: tunggu " + (wait + 999) / 1000 + " detik.");
-        else if (num(p, "mercy") >= 5) msg(p, "Mercy sudah maksimal (5).");
+        if (times.size() >= 3) msg(p, mercyName(p) + " tidak bertambah: sudah 3 kali untuk " + t.getName() + " dalam 1 jam.");
+        else if (wait > 0) msg(p, mercyName(p) + " tidak bertambah: tunggu " + (wait + 999) / 1000 + " detik.");
+        else if (num(p, "mercy") >= 5) msg(p, mercyName(p) + " sudah maksimal (5).");
         else {
             times.add(now);
             data.set(key, times);
             set(p, "mercyAt", now);
             set(p, "mercy", num(p, "mercy") + 1);
-            msg(p, "Mercy +1, sekarang " + num(p, "mercy"));
+            msg(p, mercyName(p) + " +1, sekarang " + num(p, "mercy"));
             save();
         }
     }
@@ -2740,7 +2946,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         String what = a[2].toLowerCase(Locale.ROOT);
         if (what.equals("pure")) {
             Soul so = a.length > 3 ? Arrays.stream(Soul.values()).filter(x -> x.name().equalsIgnoreCase(a[3])).findFirst().orElse(null) : null;
-            if (so == null) { s.sendMessage("/soul give <pemain> pure <jiwa>"); return; }
+            if (so == null || so == Soul.MONSTER) { s.sendMessage("/soul give <pemain> pure <jiwa>"); return; }
             if (holder(so) != null || data.getBoolean("pure." + so.name() + ".given")) {
                 s.sendMessage("Pure Soul " + so.title + " sudah ada. Kalau hilang: /soul pure reset " + so.name().toLowerCase(Locale.ROOT));
                 return;
@@ -2888,15 +3094,22 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 killTimes.put(key, now);
                 v.getWorld().dropItemNaturally(v.getLocation(), soulHeart());
             }
+            if (counted && active(k) && soul(k) == Soul.MONSTER)
+                effect(k, PotionEffectType.REGENERATION, 6, 1); // sekitar 2-3 hati
             if (soul(k) != null) {
                 if (counted) set(k, "lv", Math.min(5, num(k, "lv") + 1));
                 set(k, "mercy", Math.max(0, num(k, "mercy") - 1));
                 set(k, "minutes", 0);
                 refresh(k);
-                msg(k, counted ? "Kamu membunuh " + v.getName() + ". LV sekarang " + num(k, "lv")
-                        : "LV tidak bertambah: " + v.getName() + " sudah kamu bunuh dalam 1 jam terakhir.");
+                msg(k, counted ? "Kamu membunuh " + v.getName() + ". " + lvName(k) + " sekarang " + num(k, "lv")
+                        : lvName(k) + " tidak bertambah: " + v.getName() + " sudah kamu bunuh dalam 1 jam terakhir.");
             }
         }
+        if (soul(v) != null && num(v, "cracks") >= 3)
+            later(40, () -> {
+                if (v.isOnline()) v.sendMessage(Component.text("[Soul] JIWAMU RETAK 3/3! Semua pasif dan skill terkunci. "
+                        + "Perbaiki dengan Soul Fragment (klik kanan).", NamedTextColor.RED));
+            });
         save();
     }
 
@@ -2908,11 +3121,13 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         for (Player p : Bukkit.getOnlinePlayers()) {
             Location now = p.getLocation(), before = lastSeen.put(p.getUniqueId(), now);
             if (soul(p) == null || before == null || before.equals(now)) continue; // AFK
+            if (route(p).equals("genocide") || num(p, "lv") > 0 || num(p, "mercy") >= 5) continue; // hanya yang LV/Dread-nya 0
             int m = num(p, "minutes") + 1;
-            if (m >= 180) {
+            int need = getConfig().getInt("menit-mercy-otomatis", 180) / (route(p).equals("pacifist") ? 2 : 1);
+            if (m >= Math.max(1, need)) {
                 m = 0;
                 set(p, "mercy", Math.min(5, num(p, "mercy") + 1));
-                msg(p, "Mercy sekarang " + num(p, "mercy"));
+                msg(p, mercyName(p) + " sekarang " + num(p, "mercy"));
             }
             set(p, "minutes", m);
         }
