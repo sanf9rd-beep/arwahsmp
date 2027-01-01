@@ -94,6 +94,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         Bukkit.getScheduler().runTaskTimer(this, this::downTick, 2, 2);
         Bukkit.getScheduler().runTaskTimer(this, this::aura, 3, 3);
         Bukkit.getScheduler().runTaskTimer(this, this::upgradeTick, 20, 20);
+        Bukkit.getScheduler().runTaskTimer(this, this::noShield, 1, 1);
         Bukkit.getScheduler().runTaskTimer(this, this::deliver, 20, 20);
         getServer().getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskTimer(this, this::passives, 20, 20);
@@ -3332,10 +3333,21 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         return what.equals(id(p.getInventory().getItemInMainHand())) || what.equals(id(p.getInventory().getItemInOffHand()));
     }
 
+    // pemegang senjata Monster tidak bisa memakai shield apa pun, termasuk Kris Shield
+    private boolean holdsMonster(Player p) { return holds(p, "asgore_trident") || holds(p, "undyne_spear"); }
+
+    private void noShield() {
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            if (!holdsMonster(p)) continue;
+            if (p.getCooldown(Material.SHIELD) < 5) p.setCooldown(Material.SHIELD, 10);
+            if (p.getActiveItem().getType() == Material.SHIELD) p.clearActiveItem();
+        }
+    }
+
     private void upgradeTick() {
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (downed.containsKey(p.getUniqueId()) || p.getGameMode() == GameMode.SPECTATOR) continue;
-            if (holds(p, "kris_shield")) {
+            if (holds(p, "kris_shield") && !holdsMonster(p)) {
                 buff(p, PotionEffectType.RESISTANCE, 1);
                 buff(p, PotionEffectType.FIRE_RESISTANCE, 0);
                 if (!p.hasPotionEffect(PotionEffectType.REGENERATION)) effect(p, PotionEffectType.REGENERATION, 5, 0);
