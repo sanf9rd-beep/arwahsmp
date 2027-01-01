@@ -411,7 +411,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         lore.add(line(so == Soul.MONSTER ? "Shift + F sambil dipegang: " + monsterSkill(w.id(), 2) : "Skill jiwa: tangan kosong + Shift + F", NamedTextColor.DARK_GRAY));
         if (so == Soul.MONSTER) {
             lore.add(line("Shift + klik kanan: " + monsterSkill(w.id(), 3), NamedTextColor.DARK_GRAY));
-            lore.add(line("Shift + Q (ultimate): " + monsterSkill(w.id(), 4), NamedTextColor.DARK_GRAY));
+            lore.add(line("F tanpa Shift (ultimate): " + monsterSkill(w.id(), 4), NamedTextColor.DARK_GRAY));
             lore.add(line("Shift 3x cepat: Enhance (2 menit, jeda 1 jam)", NamedTextColor.DARK_GRAY));
         }
         lore.add(line(so == Soul.MONSTER ? "Tidak bisa rusak. Senjata limited, tidak bisa di-craft." : "Tidak bisa rusak. Hanya bisa dibuat sekali.", NamedTextColor.DARK_GRAY));
@@ -787,8 +787,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     private String skillText(Weapon w) {
         return switch (w.id()) {
-            case "asgore_trident" -> "Klik kanan: King's Judgment, musuh 12 blok tunduk 3 detik (jeda 30 detik). Shift+F: Royal Flames, cincin api dan No Mercy (jeda 25 detik). Shift+klik kanan: Blue & Orange, biru harus diam, oranye harus bergerak (jeda 20 detik). Shift+Q: Seven Souls (jeda 90 detik).";
-            case "undyne_spear" -> "Klik kanan: Spear Rain, tombak menghujani musuh 20 blok (jeda 14 detik). Shift+F: Green Soul, kunci satu musuh lalu tusuk (jeda 22 detik). Shift+klik kanan: Ground Spears (jeda 16 detik). Shift+Q: The Undying (jeda 90 detik).";
+            case "asgore_trident" -> "Klik kanan: King's Judgment, musuh 12 blok tunduk 3 detik (jeda 30 detik). Shift+F: Royal Flames, cincin api dan No Mercy (jeda 25 detik). Shift+klik kanan: Blue & Orange, biru harus diam, oranye harus bergerak (jeda 20 detik). F (tanpa Shift): Seven Souls (jeda 90 detik).";
+            case "undyne_spear" -> "Klik kanan: Spear Rain, tombak menghujani musuh 20 blok (jeda 14 detik). Shift+F: Green Soul, kunci satu musuh lalu tusuk (jeda 22 detik). Shift+klik kanan: Ground Spears (jeda 16 detik). F (tanpa Shift): The Undying (jeda 90 detik).";
             default -> skillText(w.soul());
         };
     }
@@ -3240,19 +3240,6 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         }
     }
 
-    // Shift + Q sambil memegang senjata monster: ultimate (senjata tidak jadi dijatuhkan)
-    // ignoreCancelled = false: plugin lain yang memblokir drop tidak boleh ikut mematikan ultimate
-    @EventHandler(ignoreCancelled = false, priority = EventPriority.HIGHEST)
-    public void ultimateDrop(PlayerDropItemEvent e) {
-        Player p = e.getPlayer();
-        String w = id(e.getItemDrop().getItemStack());
-        if (!p.isSneaking() || w == null || !(w.equals("asgore_trident") || w.equals("undyne_spear"))) return;
-        e.setCancelled(true); // Shift + Q tidak pernah menjatuhkan senjata monster
-        if (soul(p) != Soul.MONSTER) { msg(p, "Ultimate hanya untuk Monster Soul."); return; }
-        if (downed.containsKey(p.getUniqueId()) || stunned.containsKey(p.getUniqueId())) { msg(p, "Kamu belum bisa memakai ultimate sekarang."); return; }
-        later(1, () -> { if (active(p)) monsterCast(p, w, 4); else msg(p, "Jiwamu retak."); });
-    }
-
     // ---------- batasan saat tunduk ----------
     @EventHandler(ignoreCancelled = true)
     public void stunMove(PlayerMoveEvent e) {
@@ -3545,6 +3532,14 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     public void swapCast(PlayerSwapHandItemsEvent e) { // skill jiwa: tangan utama kosong
         Player p = e.getPlayer();
         String hand = id(p.getInventory().getItemInMainHand());
+        // F tanpa Shift sambil memegang senjata Monster: ultimate
+        if (!p.isSneaking() && soul(p) == Soul.MONSTER && ("asgore_trident".equals(hand) || "undyne_spear".equals(hand))) {
+            e.setCancelled(true);
+            if (downed.containsKey(p.getUniqueId()) || stunned.containsKey(p.getUniqueId())) msg(p, "Kamu belum bisa memakai ultimate sekarang.");
+            else if (!active(p)) msg(p, "Jiwamu retak.");
+            else monsterCast(p, hand, 4);
+            return;
+        }
         if (p.isSneaking() && ("asgore_trident".equals(hand) || "undyne_spear".equals(hand))) e.setCancelled(true);
         if (!p.isSneaking() || soul(p) == null || downed.containsKey(p.getUniqueId())) return;
         if (stunned.containsKey(p.getUniqueId())) { e.setCancelled(true); return; }
