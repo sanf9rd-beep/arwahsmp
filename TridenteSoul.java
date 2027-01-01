@@ -85,6 +85,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         addWeapons();
         addUpgrades();
         getConfig().addDefault("hancurkan-blok", true);
+        getConfig().addDefault("monster-hancurkan-blok", true);
         getConfig().addDefault("enhance-jeda-detik", 3600);
         getConfig().addDefault("menit-mercy-otomatis", 180);
         getConfig().options().copyDefaults(true);
@@ -988,6 +989,15 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 }
     }
 
+    // kawah kecil untuk senjata Monster
+    private void monsterBreak(Player p, Location at, int radius) {
+        if (getConfig().getBoolean("monster-hancurkan-blok")) crater(p, at, radius);
+    }
+
+    private Location inFront(Player p, double distance) {
+        return p.getLocation().add(p.getLocation().getDirection().setY(0).normalize().multiply(distance));
+    }
+
     private void awakenSwing(Player p, Soul so, long now) { // combo 6 gerakan
         int step = (awakeStep.getOrDefault(p.getUniqueId(), -1) + 1) % 6;
         awakeStep.put(p.getUniqueId(), step);
@@ -1012,7 +1022,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         }
         sfx(p, 0, Sound.ENTITY_BREEZE_SHOOT, 0.6f, 0.8f + step * 0.15f);
         Vector dir = p.getLocation().getDirection().setY(0).normalize();
-        crater(p, p.getLocation().add(0, 1, 0).add(dir.multiply(2.5)), step == 5 ? 2 : 1);
+        if (step == 5) crater(p, p.getLocation().add(0, 1, 0).add(dir.multiply(2.5)), 1); // hanya penutup combo
     }
 
     private void awakenFinisher(Player p, Soul so) { // penutup, beda tiap jiwa
@@ -1056,7 +1066,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             shatter(at, so, 4);
         }
         Vector dir = p.getLocation().getDirection().setY(0).normalize();
-        crater(p, p.getLocation().add(0, 1, 0).add(dir.multiply(4)), 3);
+        crater(p, p.getLocation().add(0, 1, 0).add(dir.multiply(4)), 2);
         sfx(p, 0, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 0.8f);
         sfx(p, 0, Sound.ENTITY_GENERIC_EXPLODE, 1f, 0.6f);
         sfx(p, 4, Sound.ENTITY_WARDEN_SONIC_BOOM, 0.8f, 1f);
@@ -1070,7 +1080,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         shatter(at, soul(p), 8);
         at.getWorld().spawnParticle(Particle.EXPLOSION, at, 2);
         at.getWorld().playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 0.7f, 1.3f);
-        crater(p, at, 1);
+        crater(p, at, 0); // satu blok saja
     }
 
     // width: -1 = sekeliling, mendekati 1 = lurus ke depan
@@ -1132,7 +1142,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         Location start = p.getLocation().getBlock().getLocation().add(0.5, 0, 0.5);
         Vector dir = p.getLocation().getDirection().setY(0).normalize();
         Vector right = dir.clone().crossProduct(new Vector(0, 1, 0));
-        int wide = awakened(p) ? 3 : 2, reach = awakened(p) ? 24 : 16;
+        int wide = 2, reach = 16; // awakening tidak lagi memperbesar parit
         for (int i = 2; i <= reach; i++) {
             final int step = i;
             later(step, () -> {
@@ -1700,6 +1710,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         int step = now - last > 1500 ? 0 : (combo.getOrDefault(p.getUniqueId(), -1) + 1) % 3;
         combo.put(p.getUniqueId(), step);
         if (awakened(p)) { awakenSwing(p, soul(p), now); return; }
+        if (step == 2 && soul(p) == Soul.MONSTER && (w.equals("asgore_trident") || w.equals("undyne_spear")))
+            monsterBreak(p, inFront(p, 2.5).add(0, 1, 0), 1);
         if (w.equals("asgore_trident") || w.equals("undyne_spear"))
             slash(p, w.startsWith("asgore") ? "asgore" : "undyne", soul(p), 0.3, 1.2, step == 0 ? 40 : step == 1 ? -220 : 90, step == 2 ? 4f : 3.2f, 0, 6);
         else slash(p, soul(p), 0.3, 1.2, step == 0 ? 40 : step == 1 ? -220 : 90, step == 2 ? 2.8f : 2.2f, 0, 5);
@@ -1914,6 +1926,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         pages.add(Component.text("TRIDENTE SOUL\n\n/soul roll: dapat jiwa\nKlik kanan: skill pedang\nTangan kosong + Shift+F: skill jiwa\n/soul friend <nama>: teman\n/soul info: status"));
         pages.add(Component.text("LV: naik saat membunuh, turun saat mati. Damage skill naik.\n\nMercy: naik tiap 3 jam damai. Cooldown berkurang."));
         pages.add(Component.text("Retakan: +1 tiap mati. Retakan 3 mengunci jiwa.\n\nFragment: DGD / GEG / DGD\nD diamond, G blok emas, E echo shard."));
+        pages.add(Component.text("Kris Shield: NFN / FSF / NHN\n\nHammer of Justice: FSF / NMN / FHF\n\nN netherite ingot, F soul fragment, H soul heart, S shield (perisai) atau nether star (palu), M mace."));
         pages.add(Component.text("Awakening: pakai Pure Soul, item langka dari event.\n\nSenjata: susun tegak Fragment, netherite sword, Fragment."));
         pages.add(Component.text("Mati: LV -1, Mercy -1, max HP -setengah hati. Soul Heart: +setengah hati, maks. 20 hati.\n\nSoul Heart: DGD / GFG / DGD\nD diamond, G golden apple, F soul fragment."));
         pages.add(Component.text("Knock\n\nJongkok + klik kiri: eksekusi\nJongkok + klik kanan: ampuni"));
@@ -2808,9 +2821,27 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (e.getDamager() instanceof Player d && slashing.contains(d.getUniqueId())) hitOk = !e.isCancelled();
     }
 
+    private final Map<UUID, Long> parryWindow = new HashMap<>();
+
+    // Kris Shield diangkat: semua skill senjata Monster ditangkis selama 3 detik, lalu jeda 5 detik
+    private boolean parry(Player o) {
+        if (!o.isBlocking() || !"kris_shield".equals(id(o.getActiveItem()))) return false;
+        long now = System.currentTimeMillis();
+        if (now >= parryWindow.getOrDefault(o.getUniqueId(), 0L)) {
+            if (left(o, "parry") > 0) return false;
+            parryWindow.put(o.getUniqueId(), now + 3000);
+            cooldown(o, "parry", 8); // 3 detik menangkis + 5 detik jeda
+            msg(o, "Kris Shield menangkis! Jeda 5 detik.");
+        }
+        ring(o.getLocation(), Color.fromRGB(235, 70, 170), 1.6);
+        o.getWorld().playSound(o.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1f, 1.4f);
+        return true;
+    }
+
     // false = serangan ditolak (safe zone, PvP mati, kebal), jadi efek lain juga dibatalkan
     private boolean hurt(Player p, LivingEntity le, double damage) {
         hitOk = false;
+        if (le instanceof Player o && parry(o)) return false;
         le.setNoDamageTicks(0);
         slashing.add(p.getUniqueId());
         try { le.damage(damage * power(p), p); }
@@ -2846,6 +2877,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         for (int i = 1; i <= 4; i++) { double r = i * 3; later(i * 2L, () -> ring(p.getLocation(), red, r)); }
         sfx(p, 0, Sound.ENTITY_WARDEN_ROAR, 1f, 0.7f);
         sfx(p, 4, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1f, 0.6f);
+        monsterBreak(p, inFront(p, 3), 2);
         for (LivingEntity le : p.getLocation().getNearbyLivingEntities(12)) {
             if (!enemy(p, le)) continue;
             if (!hurt(p, le, 14)) continue;
@@ -2872,6 +2904,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private void flames(Player p) {
         Location center = p.getLocation();
         Set<UUID> hit = new HashSet<>();
+        monsterBreak(p, inFront(p, 4), 2);
         for (int wave = 1; wave <= 3; wave++) {
             double r = wave * 4;
             float roll = wave == 2 ? -215 : 35;
@@ -2907,16 +2940,17 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         Location ahead = p.getLocation().add(p.getLocation().getDirection().setY(0).normalize().multiply(7));
         for (int volley = 0; volley < 3; volley++) {
             final List<LivingEntity> list = targets;
+            final boolean breaks = volley == 0; // hanya gelombang pertama yang merusak tanah
             later(volley * 12L, () -> {
                 if (!p.isOnline() || p.isDead() || downed.containsKey(p.getUniqueId())) return;
-                if (list.isEmpty()) fall(p, ahead.clone());
-                else for (LivingEntity le : list) if (le.isValid() && le.getWorld() == p.getWorld()) fall(p, le.getLocation());
+                if (list.isEmpty()) fall(p, ahead.clone(), breaks);
+                else for (LivingEntity le : list) if (le.isValid() && le.getWorld() == p.getWorld()) fall(p, le.getLocation(), breaks);
             });
         }
     }
 
     // satu tombak jatuh dari langit, ada lingkaran peringatan dulu
-    private void fall(Player p, Location at) {
+    private void fall(Player p, Location at, boolean breaks) {
         ring(at, Color.fromRGB(40, 230, 255), 1.8);
         at.getWorld().playSound(at, Sound.BLOCK_BEACON_POWER_SELECT, 0.6f, 2f);
         ItemDisplay d = spear(at.clone().add(0, 9, 0), new Vector(0, -1, 0));
@@ -2926,6 +2960,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             at.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, at.clone().add(0, 0.5, 0), 40, 0.6, 0.4, 0.6, 0.3);
             at.getWorld().playSound(at, Sound.ITEM_TRIDENT_HIT_GROUND, 1f, 0.8f);
             if (!p.isOnline()) return;
+            if (breaks && at.getWorld() == p.getWorld()) monsterBreak(p, at, 1);
             for (LivingEntity le : at.getNearbyLivingEntities(2.5))
                 if (enemy(p, le) && hurt(p, le, 9)) { debuff(le, PotionEffectType.GLOWING, 4, 0); le.setNoDamageTicks(0); }
         });
@@ -2984,7 +3019,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                     d.remove();
                     if (!p.isOnline() || !target.isValid() || !enemy(p, target)) return;
                     // shield yang menghadap arah datangnya tombak menangkisnya
-                    if (target instanceof Player o && o.isBlocking()
+                    if (target instanceof Player o && o.isBlocking() && !"kris_shield".equals(id(o.getActiveItem()))
                             && o.getLocation().getDirection().setY(0).normalize().dot(real) > 0.7) {
                         o.getWorld().playSound(o.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1f, 1.6f);
                         return;
@@ -3010,6 +3045,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             later(step * 3L, () -> {
                 if (!casting(p)) return;
                 for (int k = -1; k <= 1; k++) {
+                    final boolean middle = k == 0;
                     Location at = row.clone().add(side.clone().multiply(k * 1.6));
                     for (double a = -0.6; a <= 0.6; a += 0.3) {
                         dot(at.clone().add(a, 0.15, -0.6), Color.RED, 1f);
@@ -3023,6 +3059,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                         for (int t = 1; t <= 3; t++) later(t, () -> { if (d.isValid()) d.teleport(d.getLocation().add(0, 0.9, 0)); });
                         later(14, d::remove);
                         at.getWorld().playSound(at, Sound.ITEM_TRIDENT_HIT_GROUND, 0.6f, 1.4f);
+                        if (middle && at.getWorld() == p.getWorld()) monsterBreak(p, at, 0);
                         for (LivingEntity le : at.getNearbyLivingEntities(1.4)) {
                             if (!enemy(p, le) || !hit.add(le.getUniqueId())) continue;
                             if (!hurt(p, le, 12)) continue;
@@ -3148,6 +3185,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 for (double k = 0; k <= 1; k += 0.05) dot(from.clone().add(line.clone().multiply(k)), so.color, 1.8f);
                 best.setNoDamageTicks(0);
                 hurt(p, best, 6);
+                monsterBreak(p, best.getLocation(), 1);
                 best.getWorld().playSound(best.getLocation(), Sound.BLOCK_AMETHYST_CLUSTER_BREAK, 1f, 0.7f + n * 0.1f);
             });
         }
@@ -3208,7 +3246,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     private ItemStack krisShield() {
         return upgradeItem("kris_shield", Material.SHIELD, "Kris Shield", Color.fromRGB(235, 70, 170),
                 "Dipegang (tangan mana pun): Resistance II,", "Regeneration, Fire Resistance, Absorption II.",
-                "Saat menangkis: serangan dipantulkan 100%", "dan penyerang terpental.");
+                "Saat menangkis: serangan dipantulkan 100%", "dan penyerang terpental.",
+                "Menangkis semua skill senjata Monster", "(jeda 5 detik).");
     }
 
     private ItemStack justiceHammer() {
@@ -3219,24 +3258,34 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
 
     private void addUpgrades() {
         ShapedRecipe s = new ShapedRecipe(new NamespacedKey(this, "kris_shield"), krisShield());
-        s.shape("FXF");
+        s.shape("NFN", "FSF", "NHN");
+        s.setIngredient('N', Material.NETHERITE_INGOT);
         s.setIngredient('F', Material.PRISMARINE_CRYSTALS);
-        s.setIngredient('X', Material.SHIELD);
+        s.setIngredient('S', Material.SHIELD);
+        s.setIngredient('H', Material.NAUTILUS_SHELL);
         Bukkit.addRecipe(s);
         ShapedRecipe h = new ShapedRecipe(new NamespacedKey(this, "justice_hammer"), justiceHammer());
-        h.shape("FXF");
+        h.shape("FSF", "NMN", "FHF");
         h.setIngredient('F', Material.PRISMARINE_CRYSTALS);
-        h.setIngredient('X', Material.MACE);
+        h.setIngredient('S', Material.NETHER_STAR);
+        h.setIngredient('N', Material.NETHERITE_INGOT);
+        h.setIngredient('M', Material.MACE);
+        h.setIngredient('H', Material.NAUTILUS_SHELL);
         Bukkit.addRecipe(h);
     }
 
-    // enchant dari shield/mace lama ikut pindah; item custom tidak bisa dipakai sebagai bahan
+    // enchant dari shield/mace lama ikut pindah; Soul Fragment dan Soul Heart harus asli
     private void upgrade(PrepareItemCraftEvent e, String result) {
         ItemStack out = result.equals("kris_shield") ? krisShield() : justiceHammer();
         for (ItemStack it : e.getInventory().getMatrix()) {
-            if (it == null || (it.getType() != Material.SHIELD && it.getType() != Material.MACE)) continue;
-            if (id(it) != null) { e.getInventory().setResult(null); return; }
-            out.addUnsafeEnchantments(it.getEnchantments());
+            if (it == null || it.getType().isAir()) continue;
+            String own = id(it);
+            Material t = it.getType();
+            boolean ok = t == Material.PRISMARINE_CRYSTALS ? "soul_fragment".equals(own)
+                    : t == Material.NAUTILUS_SHELL ? "soul_heart".equals(own)
+                    : own == null; // Pure Soul dan item custom lain tidak ikut terpakai
+            if (!ok) { e.getInventory().setResult(null); return; }
+            if (t == Material.SHIELD || t == Material.MACE) out.addUnsafeEnchantments(it.getEnchantments());
         }
         e.getInventory().setResult(out);
     }
@@ -3365,6 +3414,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         p.showBossBar(bar);
         effect(p, PotionEffectType.ABSORPTION, 120, 2);
         flourish(p, Soul.MONSTER, "Enhance");
+        Bukkit.broadcast(gradient(asgore ? "The King Of The Monster has AWAKEN." : "Battle Against A True HEROOO!!", c));
         magicCircle(p.getLocation(), c);
         int[] tick = {0};
         long start = System.currentTimeMillis();
