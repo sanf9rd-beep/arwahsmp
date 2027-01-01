@@ -309,9 +309,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             if (!addHeart(p)) return;
         } else if (id.startsWith("pure_soul_") && !awakened(p)) {
             Soul so = soul(p);
-            if (!id.equals("pure_soul_" + so.name().toLowerCase(Locale.ROOT))) { msg(p, "Pure Soul ini bukan untuk jiwamu."); return; }
-            if (holder(so) != null) { msg(p, "Awakening " + so.title + " sudah dimiliki orang lain."); return; }
-            data.set("pure." + so.name() + ".holder", p.getUniqueId().toString());
+            if (so == Soul.MONSTER) { msg(p, "Monster Soul tidak bisa awakening."); return; }
             set(p, "awakened", true);
             Bukkit.broadcast(gradient("✦ " + p.getName() + " telah membangkitkan jiwa " + so.title + "! ✦", so.color));
             soulSfx(p, so);
@@ -942,20 +940,11 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         it.setItemMeta(m);
     }
 
-    // pemegang awakening tiap jiwa: cuma satu orang
-    private String holder(Soul so) {
-        String u = data.getString("pure." + so.name() + ".holder");
-        if (u == null) return null;
-        // kalau pemiliknya sudah direset atau ganti jiwa, slotnya kosong lagi
-        boolean still = data.getBoolean(u + ".awakened") && so.name().equals(data.getString(u + ".soul"));
-        return still ? u : null;
-    }
-
     private ItemStack pureSoul(Soul so) {
         ItemStack it = item("pure_soul_" + so.name().toLowerCase(Locale.ROOT), Material.NETHER_STAR, "Pure Soul " + so.title);
         ItemMeta m = it.getItemMeta();
         m.displayName(gradient("✦ Pure Soul of " + so.title + " ✦", so.color));
-        m.lore(List.of(line("Item event. Hanya ada satu untuk jiwa " + so.title + ".", NamedTextColor.GRAY),
+        m.lore(List.of(line("Item event. Bisa dipakai semua pemain.", NamedTextColor.GRAY),
                 line("Klik kanan untuk membangkitkan senjatamu.", NamedTextColor.WHITE)));
         m.setEnchantmentGlintOverride(true);
         it.setItemMeta(m);
@@ -1712,6 +1701,8 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (awakened(p)) { awakenSwing(p, soul(p), now); return; }
         if (step == 2 && soul(p) == Soul.MONSTER && (w.equals("asgore_trident") || w.equals("undyne_spear")))
             monsterBreak(p, inFront(p, 2.5).add(0, 1, 0), 1);
+        if (step == 2 && soul(p) == Soul.MONSTER && (w.equals("asgore_trident") || w.equals("undyne_spear")))
+            p.getWorld().spawnParticle(w.equals("asgore_trident") ? Particle.FLAME : Particle.SOUL_FIRE_FLAME, inFront(p, 2.5).add(0, 1, 0), 30, 0.6, 0.4, 0.6, 0.08);
         if (w.equals("asgore_trident") || w.equals("undyne_spear"))
             slash(p, w.startsWith("asgore") ? "asgore" : "undyne", soul(p), 0.3, 1.2, step == 0 ? 40 : step == 1 ? -220 : 90, step == 2 ? 4f : 3.2f, 0, 6);
         else slash(p, soul(p), 0.3, 1.2, step == 0 ? 40 : step == 1 ? -220 : 90, step == 2 ? 2.8f : 2.2f, 0, 5);
@@ -1996,11 +1987,10 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
             Soul so = a.length > 2 && a[1].equalsIgnoreCase("reset")
                     ? Arrays.stream(Soul.values()).filter(x -> x.name().equalsIgnoreCase(a[2])).findFirst().orElse(null) : null;
             if (!s.isOp() || so == null) { s.sendMessage("Khusus admin: /soul pure reset <jiwa>"); return true; }
-            String old = holder(so);
-            if (old != null) data.set(old + ".awakened", null);
-            data.set("pure." + so.name(), null);
+            for (String k : data.getKeys(false))
+                if (so.name().equals(data.getString(k + ".soul"))) data.set(k + ".awakened", null);
             save();
-            s.sendMessage("Pure Soul " + so.title + " direset dan bisa diberikan lagi.");
+            s.sendMessage("Awakening semua pemain berjiwa " + so.title + " dicabut.");
             return true;
         }
         if (sub.equals("guarantee")) {
@@ -2846,7 +2836,65 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         slashing.add(p.getUniqueId());
         try { le.damage(damage * power(p), p); }
         finally { slashing.remove(p.getUniqueId()); }
+        if (hitOk) monsterImpact(le, "asgore_trident".equals(id(p.getInventory().getItemInMainHand())));
         return hitOk;
+    }
+
+    // ledakan efek saat skill Monster dipakai
+    private void monsterBurst(Player p, boolean asgore, boolean ultimate) {
+        Color main = asgore ? Color.fromRGB(230, 20, 20) : Color.fromRGB(40, 230, 255);
+        Color accent = asgore ? Color.fromRGB(255, 180, 30) : Color.WHITE;
+        Particle fire = asgore ? Particle.FLAME : Particle.SOUL_FIRE_FLAME;
+        Location base = p.getLocation();
+        World w = base.getWorld();
+        magicCircle(base, main);
+        for (int i = 0; i < 40; i++) { // cincin api yang menyebar
+            double a = i * Math.PI / 20;
+            w.spawnParticle(fire, base.clone().add(0, 0.2, 0), 0, Math.cos(a), 0.02, Math.sin(a), 0.45);
+        }
+        int height = ultimate ? 24 : 12;
+        for (int i = 0; i < height; i++) { // pilar cahaya berpilin
+            final int n = i;
+            later(i / 3, () -> {
+                for (int k = 0; k < 3; k++) {
+                    double a = n * 0.5 + k * Math.PI * 2 / 3, r = 1.8 - n * 0.05;
+                    dot(base.clone().add(Math.cos(a) * r, n * 0.3, Math.sin(a) * r), k == 0 ? accent : main, 1.8f);
+                }
+                w.spawnParticle(fire, base.clone().add(0, n * 0.3, 0), 3, 0.15, 0.1, 0.15, 0.02);
+            });
+        }
+        if (ultimate) {
+            w.strikeLightningEffect(base);
+            w.spawnParticle(Particle.EXPLOSION_EMITTER, base.clone().add(0, 1, 0), 1);
+            for (int i = 1; i <= 5; i++) { double r = i * 2.5; Color tone = i % 2 == 0 ? main : accent; later(i * 3L, () -> ring(base, tone, r)); }
+        }
+    }
+
+    // percikan pada musuh yang terkena skill Monster
+    private void monsterImpact(LivingEntity le, boolean asgore) {
+        Location at = le.getLocation().add(0, 1, 0);
+        World w = at.getWorld();
+        Color c = asgore ? Color.fromRGB(230, 20, 20) : Color.fromRGB(40, 230, 255);
+        w.spawnParticle(Particle.SWEEP_ATTACK, at, 2, 0.3, 0.3, 0.3);
+        w.spawnParticle(asgore ? Particle.LAVA : Particle.ELECTRIC_SPARK, at, asgore ? 8 : 25, 0.3, 0.4, 0.3, 0.2);
+        for (double k = -1; k <= 1; k += 0.2) { // tanda silang
+            dot(at.clone().add(k * 0.8, k * 0.8, 0), c, 1.3f);
+            dot(at.clone().add(0, -k * 0.8, k * 0.8), Color.WHITE, 1f);
+        }
+    }
+
+    // sayap cahaya di punggung selama Enhance
+    private void monsterWings(Player p, Color c) {
+        Vector look = p.getLocation().getDirection().setY(0).normalize();
+        Vector side = new Vector(-look.getZ(), 0, look.getX());
+        Location back = p.getLocation().add(0, 1.3, 0).subtract(look.multiply(0.4));
+        for (int wing = -1; wing <= 1; wing += 2)
+            for (int feather = 0; feather < 4; feather++)
+                for (double k = 0.25; k <= 1; k += 0.15) {
+                    double out = k * (1.7 - feather * 0.25);
+                    double up = Math.sin(k * Math.PI * 0.7) * (0.9 - feather * 0.3) - feather * 0.15;
+                    dot(back.clone().add(side.clone().multiply(wing * out)).add(0, up, 0), feather == 0 ? Color.WHITE : c, 0.8f);
+                }
     }
 
     private void monsterCast(Player p, String id, int which) {
@@ -2862,6 +2910,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         int[] cd = asgore ? new int[]{30, 25, 20, 90} : new int[]{14, 22, 16, 90};
         cooldown(p, key, reduced(p, cd[which - 1]));
         flourish(p, Soul.MONSTER, monsterSkill(id, which));
+        monsterBurst(p, asgore, which == 4);
         switch (which) {
             case 1 -> { if (asgore) judgment(p); else spearRain(p); }
             case 2 -> { if (asgore) flames(p); else greenSoul(p, target); }
@@ -3192,13 +3241,15 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
     }
 
     // Shift + Q sambil memegang senjata monster: ultimate (senjata tidak jadi dijatuhkan)
-    @EventHandler(ignoreCancelled = true, priority = EventPriority.LOW)
+    // ignoreCancelled = false: plugin lain yang memblokir drop tidak boleh ikut mematikan ultimate
+    @EventHandler(ignoreCancelled = false, priority = EventPriority.HIGHEST)
     public void ultimateDrop(PlayerDropItemEvent e) {
         Player p = e.getPlayer();
         String w = id(e.getItemDrop().getItemStack());
         if (!p.isSneaking() || w == null || !(w.equals("asgore_trident") || w.equals("undyne_spear"))) return;
         e.setCancelled(true); // Shift + Q tidak pernah menjatuhkan senjata monster
-        if (soul(p) != Soul.MONSTER) return;
+        if (soul(p) != Soul.MONSTER) { msg(p, "Ultimate hanya untuk Monster Soul."); return; }
+        if (downed.containsKey(p.getUniqueId()) || stunned.containsKey(p.getUniqueId())) { msg(p, "Kamu belum bisa memakai ultimate sekarang."); return; }
         later(1, () -> { if (active(p)) monsterCast(p, w, 4); else msg(p, "Jiwamu retak."); });
     }
 
@@ -3437,6 +3488,7 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
                 if (asgore) boost(p, PotionEffectType.FIRE_RESISTANCE, 0);
                 else boost(p, PotionEffectType.JUMP_BOOST, 1);
             }
+            if (t % 8 == 0 && !p.isInvisible()) monsterWings(p, c);
             if (t % 3 == 0 && !p.isInvisible()) {
                 for (int k = 0; k < 4; k++) {
                     double a = t * 0.15 + k * Math.PI / 2;
@@ -3898,12 +3950,6 @@ public final class TridenteSoul extends JavaPlugin implements Listener {
         if (what.equals("pure")) {
             Soul so = a.length > 3 ? Arrays.stream(Soul.values()).filter(x -> x.name().equalsIgnoreCase(a[3])).findFirst().orElse(null) : null;
             if (so == null || so == Soul.MONSTER) { s.sendMessage("/soul give <pemain> pure <jiwa>"); return; }
-            if (holder(so) != null || data.getBoolean("pure." + so.name() + ".given")) {
-                s.sendMessage("Pure Soul " + so.title + " sudah ada. Kalau hilang: /soul pure reset " + so.name().toLowerCase(Locale.ROOT));
-                return;
-            }
-            data.set("pure." + so.name() + ".given", true);
-            save();
             t.getInventory().addItem(pureSoul(so)).values().forEach(rest -> t.getWorld().dropItem(t.getLocation(), rest));
             s.sendMessage("Pure Soul " + so.title + " diberikan ke " + t.getName());
             return;
